@@ -29,6 +29,8 @@ static class SyncCommand
         ("V12.Rendering/V12.Rendering.csproj", "Finite.V12.Rendering"),
         ("V12.Audio/V12.Audio.csproj", "Finite.V12.Audio"),
         ("V12.Audio.OwnAudio/V12.Audio.OwnAudio.csproj", "Finite.V12.Audio.OwnAudio"),
+        ("V12.Physics/V12.Physics.csproj", "Finite.V12.Physics"),
+        ("V12.Gravity/V12.Gravity.csproj", "Finite.V12.Gravity"),
         ("V12.Basic/V12.Basic.csproj", "Finite.V12.Basic"),
         ("V12.Paper/V12.Paper.csproj", "Finite.V12.Paper"),
         ("V12.Editor/V12.Editor.csproj", "Finite.V12.Editor"),
@@ -374,9 +376,10 @@ Sync Purr packages from the V12-Monorepo into ~/.purr/packages, then write
 ~/.purr/sdk/V12.props (engine version + feed) for scaffolded projects.
 Clones/pulls the monorepo and runs dotnet pack for every V12 module: the
 Contract runtime chain (Contract.Runtime, Contract.Compiler, ObjectRT.*,
-ObjektRT.*), Finite.V12, Finite.V12.Basic, Finite.V12.Pak,
-Finite.V12.Rendering, Finite.V12.Audio, Finite.V12.Audio.OwnAudio,
-Finite.V12.Paper, Finite.V12.Editor, plus any new root-level Finite.V12.* module.
+ObjektRT.*), Finite.V12, Finite.V12.Physics, Finite.V12.Gravity,
+Finite.V12.Basic, Finite.V12.Pak, Finite.V12.Rendering, Finite.V12.Audio,
+Finite.V12.Audio.OwnAudio, Finite.V12.Paper, Finite.V12.Editor, plus any new
+root-level Finite.V12.* module.
 
 Options:
   --monorepo <url|path>  Monorepo git URL or local path (default: https://github.com/Fy-nite/V12.git, or the nearest local checkout when run inside one)

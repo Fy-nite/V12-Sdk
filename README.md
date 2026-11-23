@@ -96,9 +96,9 @@ with `V12SDK003` when the feed is missing. Run `vcsdk sync` once to populate it.
 <PackageReference Include="Finite.V12.Basic" Version="$(V12Version)" />
 ```
 
-`Finite.V12.Basic` brings `Finite.V12`, Audio, Rendering and the Contract
-runtime. Add `Finite.V12.Paper`, `.Editor`, `.Pak` or `.Rendering` only when the
-code uses them.
+`Finite.V12.Basic` brings `Finite.V12`, Physics, Gravity, Audio, Rendering and
+the Contract runtime. Add `Finite.V12.Paper`, `.Editor`, `.Pak` or `.Rendering`
+only when the code uses them.
 
 `new renderer` uses `Finite.V12.Rendering` plus the backend SDK
 (`MonoGame.Framework.DesktopGL` or `Godot.NET.Sdk`). Renderer libraries must not
@@ -241,6 +241,18 @@ work. To publish the renderers themselves for several platforms:
 pwsh tools/build-renderers.ps1 -RuntimeIdentifier win-x64,linux-x64,osx-arm64
 ```
 
+NovaV2 is a Godot export rather than a `dotnet publish` single-file host, so it
+has its own installer:
+
+```powershell
+powershell -NoProfile -File tools/install-novav2-renderer.ps1
+```
+
+It exports `NovaV2.Host` into `~/.purr/renderers/novav2/<rid>/`, writes
+`renderer.json` when missing, and verifies that `V12.Gravity.dll` and
+`V12.Physics.dll` made it into the export. After that, `vcsdk build <game>
+-r novav2` copies the whole distribution and renames the host to the game.
+
 macOS `.app` bundles (Godot/Nova) are deployed as bundles, not flat binaries:
 
 - the bundle is copied as `<Game>.app`
@@ -304,11 +316,12 @@ vcsdk sync [options]
 Clones or pulls the V12-Monorepo, runs `dotnet pack` for every V12 module into
 the Purr feed (`~/.purr/packages`), then writes `~/.purr/sdk/V12.props` with the
 engine version and feed. The feed includes the engine modules (`Finite.V12`,
-`Finite.V12.Rendering`, `Finite.V12.Audio`, `Finite.V12.Audio.OwnAudio`,
-`Finite.V12.Basic`, `Finite.V12.Paper`, `Finite.V12.Editor`, `Finite.V12.Pak`)
-and the Contract runtime chain (`Contract.Runtime`, `Contract.Compiler`,
-`ObjectRT.*`, `ObjektRT.*`) that `Finite.V12` depends on. Any additional
-root-level `Finite.V12.*` module is picked up automatically.
+`Finite.V12.Physics`, `Finite.V12.Gravity`, `Finite.V12.Rendering`,
+`Finite.V12.Audio`, `Finite.V12.Audio.OwnAudio`, `Finite.V12.Basic`,
+`Finite.V12.Paper`, `Finite.V12.Editor`, `Finite.V12.Pak`) and the Contract
+runtime chain (`Contract.Runtime`, `Contract.Compiler`, `ObjectRT.*`,
+`ObjektRT.*`) that `Finite.V12` depends on. Any additional root-level
+`Finite.V12.*` module is picked up automatically.
 
 Scaffolded projects import `~/.purr/sdk/V12.props`; that file is the single
 source of truth for `V12Version` and the package feed.

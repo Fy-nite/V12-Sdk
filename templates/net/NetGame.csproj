@@ -18,9 +18,10 @@
 
   <ItemGroup>
     <!--
-      Finite.V12.Basic pulls the engine, audio, rendering and Contract runtime
-      from the Purr feed (~/.purr/packages). Add Finite.V12.Paper, .Editor,
-      .Pak or .Rendering only when the code actually uses them.
+      Finite.V12.Basic pulls the engine, physics, gravity, audio, rendering and
+      Contract runtime from the Purr feed (~/.purr/packages). Add
+      Finite.V12.Paper, .Editor, .Pak or .Rendering only when the code actually
+      uses them.
     -->
     <PackageReference Include="Finite.V12.Basic" Version="$(V12Version)" />
   </ItemGroup>

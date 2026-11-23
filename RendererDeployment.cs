@@ -504,6 +504,10 @@ static class RendererDeployment
             var relative = Path.GetRelativePath(sourceDir, file);
             if (string.Equals(relative, "renderer.json", StringComparison.OrdinalIgnoreCase))
                 continue;
+            // Godot's exporter can leave a large NovaV2.tmp beside the host
+            // when a previous run was interrupted. Never copy it into a game.
+            if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (string.Equals(Path.GetFullPath(file), sourceExeFull, StringComparison.OrdinalIgnoreCase))
                 continue;
 
