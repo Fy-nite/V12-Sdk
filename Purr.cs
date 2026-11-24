@@ -134,7 +134,15 @@ static class Purr
         if (matches.Count == 0) return null;
 
         if (!string.IsNullOrWhiteSpace(id))
-            return matches[0];
+        {
+            // A legacy install can advertise the same id as a newer per-RID
+            // install (the old `nova` folder still says `id: novav2`). Prefer
+            // the folder the caller actually named, or `-r novav2` silently
+            // picks the stale copy that happens to sort first.
+            return matches.FirstOrDefault(c =>
+                       string.Equals(c.InstallId, id, StringComparison.OrdinalIgnoreCase))
+                   ?? matches[0];
+        }
 
         return matches.FirstOrDefault(c => string.Equals(c.Id, "monogame", StringComparison.OrdinalIgnoreCase))
             ?? matches[0];

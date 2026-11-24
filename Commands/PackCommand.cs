@@ -356,7 +356,16 @@ static class PackCommand
         {
             var simpleName = Path.GetFileNameWithoutExtension(dll);
             if (string.Equals(simpleName, assemblyName, StringComparison.OrdinalIgnoreCase)) continue;
-            if (IsEngineAssembly(simpleName) || IsFrameworkAssembly(simpleName)) continue;
+
+            // Only engine assemblies stay out. Packing V12*.dll would load a
+            // second copy beside the renderer's own and break type identity for
+            // IComponent/IV12Gamepack. Everything else the publish produced is a
+            // real dependency of this game and ships with it: the pack is
+            // framework-dependent (--no-self-contained), so the shared framework
+            // is never in this output and no name-based filter is needed. A game
+            // may depend on any NuGet package, including System.* and
+            // Microsoft.* ones that the renderer does not carry.
+            if (IsEngineAssembly(simpleName)) continue;
 
             var destination = projectReferences.Contains(simpleName) ? paksDir : binDir;
             File.Copy(dll, Path.Combine(destination, Path.GetFileName(dll)), true);
@@ -406,6 +415,15 @@ static class PackCommand
 
         var scripts = FindDirectory(gameDir, "scripts");
         var stagedScripts = Path.Combine(stage, "scripts");
+
+        // A mod is an ordinary pak with a module.json at the archive root. Stage
+        // it here so `vcsdk pack` builds mods and content paks with one command.
+        string modManifest = Path.Combine(gameDir, "module.json");
+        if (File.Exists(modManifest))
+        {
+            File.Copy(modManifest, Path.Combine(stage, "module.json"), true);
+            ConOut.WriteLine("[V12.Sdk] Staged module.json (mod pak)");
+        }
 
         if (liveScripts)
         {
@@ -655,14 +673,6 @@ static class PackCommand
         => string.Equals(simpleName, "V12", StringComparison.OrdinalIgnoreCase)
            || simpleName.StartsWith("V12.", StringComparison.OrdinalIgnoreCase);
 
-    static bool IsFrameworkAssembly(string simpleName)
-        => string.Equals(simpleName, "netstandard", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(simpleName, "WindowsBase", StringComparison.OrdinalIgnoreCase)
-           || simpleName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
-           || string.Equals(simpleName, "System", StringComparison.OrdinalIgnoreCase)
-           || simpleName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase);
-
     static void CopyPdb(string dll, string destinationDirectory)
     {
         var pdb = Path.ChangeExtension(dll, ".pdb");
@@ -757,6 +767,9 @@ vcsdk pack [path] [options]
 Builds a .NET gameplay project with `dotnet publish` and packs the resulting
 assembly as a precompiled gamepak inside a .v12pak. The generic V12 renderer
 loads it from paks/ (no runtime Roslyn compile).
+
+A module.json in the project root makes the pak a mod: it is staged into the
+archive and the pak loads from a mods/ folder with --mods. See Docs/MODULES.md.
 
 Arguments:
   [path]                    Project file or project directory (default: .)
