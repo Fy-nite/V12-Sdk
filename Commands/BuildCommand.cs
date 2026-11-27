@@ -16,6 +16,26 @@ static class BuildCommand
         var linksMode = GetOpt(args, "--links") ?? "check";
         var strictLinks = args.Contains("--strict-links");
 
+        long splitBytes = 0;
+        string? splitText = GetOpt(args, "--split");
+        if (!string.IsNullOrWhiteSpace(splitText))
+        {
+            try { splitBytes = PackCommand.ParseSize(splitText!, "--split"); }
+            catch (ArgumentException ex)
+            {
+                ConOut.WriteError($"Error: {ex.Message}");
+                return 1;
+            }
+
+            if (!noRenderer)
+            {
+                noRenderer = true;
+                rendererId = "none";
+                ConOut.WriteLine(
+                    "[V12.Sdk] --split writes part files, so renderer deployment is skipped.");
+            }
+        }
+
         var runtimes = ArgParser.GetOptions(args, "--runtime")
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -129,12 +149,12 @@ static class BuildCommand
                 ? $"[V12.Sdk] Packing v12pak with manifest '{resolvedManifest}' → '{outPath}'"
                 : $"[V12.Sdk] Packing v12pak → '{outPath}'");
 
+            V12.Pak.V12PakBuildResult build;
             try
             {
-                if (resolvedManifest != null)
-                    V12.Sdk.V12PakPackager.PackGame(gameDir, outPath, resolvedManifest);
-                else
-                    V12.Sdk.V12PakPackager.PackGame(gameDir, outPath);
+                build = resolvedManifest != null
+                    ? V12.Sdk.V12PakPackager.PackGame(gameDir, outPath, resolvedManifest, splitBytes)
+                    : V12.Sdk.V12PakPackager.PackGame(gameDir, outPath, splitBytes);
             }
             catch (Exception ex)
             {
@@ -142,9 +162,14 @@ static class BuildCommand
                 return 1;
             }
 
-            var size = new FileInfo(outPath).Length;
-            ConOut.WriteLine($"[V12.Sdk] Built {outPak} ({FormatBytes(size)})");
-            RendererDeployment.CopyToOutput(outPath, rendererId, runtime);
+            var outputParts = build.Files;
+            long size = outputParts.Sum(part => new FileInfo(part).Length);
+            string shape = build.IsSplit ? $" ({outputParts.Count} parts)" : "";
+            ConOut.WriteLine($"[V12.Sdk] Built {outPak}{shape} ({FormatBytes(size)})");
+            PackCommand.WriteDescriptor(outPath, outPak, false, build);
+
+            if (!build.IsSplit)
+                RendererDeployment.CopyToOutput(outPath, rendererId, runtime);
         }
 
         return 0;

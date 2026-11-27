@@ -1,3 +1,5 @@
+using V12.Pak;
+
 namespace V12.Sdk.Commands;
 
 static class ServeCommand
@@ -10,6 +12,18 @@ static class ServeCommand
         var intervalStr = GetOpt(args, "--interval", "-i") ?? "500";
         var copyTarget = GetOpt(args, "--copy-target", "-c");
         var manifestPath = GetOpt(args, "--manifest", "-m");
+
+        long splitBytes = 0;
+        string? splitText = GetOpt(args, "--split");
+        if (!string.IsNullOrWhiteSpace(splitText))
+        {
+            try { splitBytes = PackCommand.ParseSize(splitText!, "--split"); }
+            catch (ArgumentException ex)
+            {
+                ConOut.WriteError($"Error: {ex.Message}");
+                return 1;
+            }
+        }
         var noRenderer = args.Contains("--no-renderer");
         var rendererId = noRenderer ? "none" : GetOpt(args, "--renderer", "-r");
         var runtime = ArgParser.GetOptions(args, "--runtime").FirstOrDefault()
@@ -46,7 +60,6 @@ static class ServeCommand
             ConOut.WriteError($"Error: no contract.ctproj or .csproj found in '{path}'.");
             return 1;
         }
-
         // Find contracts and XMLs to watch
         var ctFiles = DiscoverContractFiles(path);
         var xmlFiles = Directory.GetFiles(path, "*.xml", SearchOption.AllDirectories).ToList();
@@ -68,8 +81,9 @@ static class ServeCommand
 
         var lastBuild = DateTime.UtcNow;
         var buildCount = 0;
+        var reloader = CreateReloader(args, path);
 
-                    RunBuild(watchPaths, path, output, copyTarget, manifestPath, outPak, compilerExe, rendererId, runtime, ref buildCount, ref lastBuild);
+        RunBuild(watchPaths, path, output, copyTarget, manifestPath, outPak, compilerExe, rendererId, runtime, splitBytes, reloader, ref buildCount, ref lastBuild);
 
         // Simple cancel handling
         var cancelled = false;
@@ -81,7 +95,7 @@ static class ServeCommand
             {
                 Thread.Sleep(interval);
                 if (HasChanges(watchPaths, lastBuild))
-        RunBuild(watchPaths, path, output, copyTarget, manifestPath, outPak, compilerExe, rendererId, runtime, ref buildCount, ref lastBuild);
+                    RunBuild(watchPaths, path, output, copyTarget, manifestPath, outPak, compilerExe, rendererId, runtime, splitBytes, reloader, ref buildCount, ref lastBuild);
             }
         }
         catch (OperationCanceledException) { }
@@ -108,6 +122,7 @@ static class ServeCommand
         if (args.Contains("--live-scripts")) forwarded.Add("--live-scripts");
         if (args.Contains("--no-restore")) forwarded.Add("--no-restore");
         if (args.Contains("--strict")) forwarded.Add("--strict");
+        ForwardOpt(args, forwarded, "--split");
         if (!string.IsNullOrWhiteSpace(copyTarget))
         {
             forwarded.Add("--copy-target");
@@ -121,7 +136,18 @@ static class ServeCommand
         var cancelled = false;
         Console.CancelKeyPress += (_, e) => { cancelled = true; e.Cancel = true; };
 
-        PackCommand.Execute(forwarded.ToArray(), path);
+        var reloader = CreateReloader(args, path);
+        if (reloader is not null && args.Contains("--split"))
+        {
+            ConOut.WriteError("[reload] --split writes part files; the dev inbox push expects one pak. Reload disabled.");
+            reloader = null;
+        }
+
+        string? output = GetOpt(args, "--output", "-o");
+
+        if (PackCommand.Execute(forwarded.ToArray(), path) == 0)
+            ReloadIfBuilt(path, output, reloader);
+
         var lastBuild = DateTime.UtcNow;
 
         try
@@ -132,7 +158,8 @@ static class ServeCommand
                 if (!HasChanges(EnumerateDotnetWatchFiles(path), lastBuild)) continue;
 
                 ConOut.WriteLine("[{0}] Rebuild...", DateTimeOffset.Now.ToString("HH:mm:ss"));
-                PackCommand.Execute(forwarded.ToArray(), path);
+                if (PackCommand.Execute(forwarded.ToArray(), path) == 0)
+                    ReloadIfBuilt(path, output, reloader);
                 lastBuild = DateTime.UtcNow;
             }
         }
@@ -191,8 +218,8 @@ static class ServeCommand
     }
 
     static void RunBuild(List<string> watchPaths, string path, string? output, string? copyTarget, string? manifestPath,
-                          string outPak, string compilerExe, string? rendererId, string runtime,
-                          ref int buildCount, ref DateTime lastBuild)
+                          string outPak, string compilerExe, string? rendererId, string runtime, long splitBytes,
+                          DeviceReloader? reloader, ref int buildCount, ref DateTime lastBuild)
     {
         buildCount++;
         ConOut.WriteLine("[{0}] Build #{1}...", DateTimeOffset.Now.ToString("HH:mm:ss"), buildCount);
@@ -208,28 +235,104 @@ static class ServeCommand
             var outPath = !string.IsNullOrEmpty(output)
                 ? Path.IsPathRooted(output) ? output : Path.Combine(path, output)
                 : Path.Join(pakDir, "bin", outPak);
+
+            V12PakBuildResult build;
             if (!string.IsNullOrWhiteSpace(manifestPath))
-                V12.Sdk.V12PakPackager.PackGame(pakDir, outPath, manifestPath);
+                build = V12.Sdk.V12PakPackager.PackGame(pakDir, outPath, manifestPath, splitBytes);
             else
-                V12.Sdk.V12PakPackager.PackGame(pakDir, outPath);
+                build = V12.Sdk.V12PakPackager.PackGame(pakDir, outPath, splitBytes);
+
+            var outputParts = build.Files;
+            long size = outputParts.Sum(part => new FileInfo(part).Length);
+            string shape = build.IsSplit ? $" ({outputParts.Count} parts)" : "";
 
             lastBuild = DateTime.UtcNow;
-            ConOut.WriteLine("[{0}] OK ({1})", DateTimeOffset.Now.ToString("HH:mm:ss"), FormatBytes(new FileInfo(outPath).Length));
-            RendererDeployment.CopyToOutput(outPath, rendererId, runtime);
+            ConOut.WriteLine("[{0}] OK{1} ({2})",
+                DateTimeOffset.Now.ToString("HH:mm:ss"), shape, FormatBytes(size));
+            PackCommand.WriteDescriptor(outPath, outPak, false, build);
+
+            if (!build.IsSplit)
+                RendererDeployment.CopyToOutput(outPath, rendererId, runtime);
 
             // Copy to target
             if (!string.IsNullOrEmpty(copyTarget))
             {
-                File.Copy(outPath, Path.Join(copyTarget, outPak), true);
-                RendererDeployment.CopyToOutput(Path.Join(copyTarget, outPak), rendererId, runtime);
+                if (outputParts.Count > 1)
+                {
+                    foreach (string part in outputParts)
+                        File.Copy(part, Path.Join(copyTarget, Path.GetFileName(part)), true);
+                }
+                else
+                {
+                    File.Copy(outPath, Path.Join(copyTarget, outPak), true);
+                    RendererDeployment.CopyToOutput(Path.Join(copyTarget, outPak), rendererId, runtime);
+                }
+
+                string descriptor = Path.Combine(Path.GetDirectoryName(outPath)!, V12GameDescriptor.FileName);
+                if (File.Exists(descriptor))
+                    File.Copy(descriptor, Path.Join(copyTarget, V12GameDescriptor.FileName), true);
+
                 ConOut.WriteLine("[{0}] Copied to '{1}/'", DateTimeOffset.Now.ToString("HH:mm:ss"), copyTarget);
             }
+
+            if (reloader is not null)
+                reloader.Reload(outPath);
         }
         catch (Exception ex)
         {
             ConOut.WriteLine("[{0}] FAILED — {1}", DateTimeOffset.Now.ToString("HH:mm:ss"), ex.Message);
         }
     }
+
+    /// <summary>
+    /// Builds the device reloader when <c>--reload</c> is present. Returns null
+    /// when the flag is absent; a misconfigured reloader prints its own error
+    /// and also returns null, so a watch loop never fails over a device.
+    /// </summary>
+    static DeviceReloader? CreateReloader(string[] args, string projectDirectory)
+    {
+        if (!args.Contains("--reload")) return null;
+
+        return DeviceReloader.Create(
+            GetOpt(args, "--package"),
+            GetOpt(args, "--device"),
+            GetOpt(args, "--inbox"),
+            projectDirectory);
+    }
+
+    static void ReloadIfBuilt(string projectDirectory, string? output, DeviceReloader? reloader)
+    {
+        if (reloader is null) return;
+
+        string? pak = FindBuiltPak(projectDirectory, output);
+        if (pak is null)
+        {
+            ConOut.WriteError("[reload] Pack succeeded but no .v12pak was found under '{0}'.", projectDirectory);
+            return;
+        }
+
+        reloader.Reload(pak);
+    }
+
+    /// <summary>Locates the pak a successful pack just wrote, honouring <c>-o</c>.</summary>
+    static string? FindBuiltPak(string projectDirectory, string? output)
+    {
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            string resolved = Path.IsPathRooted(output) ? output : Path.Combine(projectDirectory, output);
+            if (File.Exists(resolved)) return resolved;
+            if (Directory.Exists(resolved)) return NewestPak(resolved);
+        }
+
+        string bin = Path.Combine(projectDirectory, "bin");
+        return Directory.Exists(bin) ? NewestPak(bin) : null;
+    }
+
+    static string? NewestPak(string directory)
+        => Directory.EnumerateFiles(directory, "*.v12pak", SearchOption.AllDirectories)
+            .Where(path => !V12PakParts.IsPartFile(path))
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
 
     static string? GetOpt(string[] args, params string[] names)
     {

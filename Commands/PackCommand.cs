@@ -46,6 +46,26 @@ static class PackCommand
         var linksMode = GetOpt(args, "--links") ?? "check";
         var strictLinks = args.Contains("--strict-links");
 
+        long splitBytes = 0;
+        string? splitText = GetOpt(args, "--split");
+        if (!string.IsNullOrWhiteSpace(splitText))
+        {
+            try { splitBytes = ParseSize(splitText!, "--split"); }
+            catch (ArgumentException ex)
+            {
+                ConOut.WriteError($"Error: {ex.Message}");
+                return 1;
+            }
+
+            if (!noRenderer)
+            {
+                noRenderer = true;
+                ConOut.WriteLine(
+                    "[V12.Sdk] --split writes part files, so renderer deployment is skipped. " +
+                    "Copy the parts and game.json yourself or use --copy-target.");
+            }
+        }
+
         if (!LinkStep.IsValidMode(linksMode))
         {
             ConOut.WriteError($"Error: --links must be one of off, check, fix (got '{linksMode}').");
@@ -211,6 +231,7 @@ static class PackCommand
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
 
         ConOut.WriteLine($"[V12.Sdk] Packing v12pak → '{outPath}'");
+        V12PakBuildResult build;
         try
         {
             if (sourceManifest != null)
@@ -226,11 +247,11 @@ static class PackCommand
                     AddPak(sourceManifest, projectName);
                 }
 
-                V12PakPackager.PackGame(stage, outPath, sourceManifest);
+                build = V12PakPackager.PackGame(stage, outPath, sourceManifest, splitBytes);
             }
             else
             {
-                V12PakPackager.PackGame(stage, outPath);
+                build = V12PakPackager.PackGame(stage, outPath, splitBytes);
             }
         }
         catch (IOException ex)
@@ -247,23 +268,91 @@ static class PackCommand
         }
 
         var resolvedRenderer = noRenderer ? "none" : rendererId;
-        var size = new FileInfo(outPath).Length;
-        ConOut.WriteLine($"[V12.Sdk] Built {outPak} ({FormatBytes(size)})");
+        var outputParts = build.Files;
+        long size = outputParts.Sum(part => new FileInfo(part).Length);
+        string shape = build.IsSplit ? $" ({outputParts.Count} parts)" : "";
+        ConOut.WriteLine($"[V12.Sdk] Built {outPak}{shape} ({FormatBytes(size)})");
+
+        // The descriptor names the pak, so the host does not have to infer the
+        // game from what the executable is called.
+        string? descriptorPath = WriteDescriptor(outPath, outPak, multiRuntime, build);
 
         if (!string.IsNullOrWhiteSpace(copyTarget))
         {
             Directory.CreateDirectory(copyTarget);
-            var destination = Path.Combine(copyTarget, outPak);
-            File.Copy(outPath, destination, true);
-            RendererDeployment.CopyToOutput(destination, resolvedRenderer, runtime);
+
+            if (outputParts.Count > 1)
+            {
+                foreach (string part in outputParts)
+                    File.Copy(part, Path.Combine(copyTarget, Path.GetFileName(part)), true);
+            }
+            else
+            {
+                var destination = Path.Combine(copyTarget, outPak);
+                File.Copy(outPath, destination, true);
+                RendererDeployment.CopyToOutput(destination, resolvedRenderer, runtime);
+            }
+
+            if (descriptorPath != null)
+                File.Copy(descriptorPath, Path.Combine(copyTarget, Path.GetFileName(descriptorPath)), true);
+
             ConOut.WriteLine($"[V12.Sdk] Copied to '{copyTarget}/'");
         }
-        else
+        else if (outputParts.Count == 1)
         {
             RendererDeployment.CopyToOutput(outPath, resolvedRenderer, runtime);
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Writes <c>game.json</c> beside the pak so a host can select the build by
+    /// data instead of by executable name. A multi-RID build writes one
+    /// descriptor per pak (<c>&lt;stem&gt;.game.json</c>) because several paks in
+    /// one folder cannot all be "the" game.
+    /// </summary>
+    internal static string? WriteDescriptor(
+        string pakPath,
+        string pakFileName,
+        bool multiRuntime,
+        V12PakBuildResult? build = null)
+    {
+        try
+        {
+            var files = build?.Files ?? V12PakParts.DiscoverParts(pakPath);
+            var manifest = files.Count > 1
+                ? V12PakReader.ReadManifestOnly(() => V12PakMultiStream.Open(files))
+                : V12PakReader.ReadManifestOnly(pakPath);
+
+            var descriptor = new V12GameDescriptor
+            {
+                Pak = pakFileName,
+                Parts = files.Count > 1
+                    ? files.Select(part => Path.GetFileName(part)!).ToList()
+                    : null,
+                PartInfo = build is { IsSplit: true } && build.PartInfo.Count > 0
+                    ? new Dictionary<string, V12PakPartInfo>(build.PartInfo, StringComparer.OrdinalIgnoreCase)
+                    : null,
+                Engine = "v12",
+                Xr = manifest?.Xr == true,
+                World = manifest?.Worlds.FirstOrDefault()?.Name,
+            };
+
+            string fileName = multiRuntime
+                ? Path.GetFileNameWithoutExtension(pakFileName) + ".game.json"
+                : V12GameDescriptor.FileName;
+
+            string path = Path.Combine(Path.GetDirectoryName(pakPath)!, fileName);
+            V12GameDescriptor.Save(path, descriptor);
+            ConOut.WriteLine($"[V12.Sdk] Descriptor: {fileName}");
+            return path;
+        }
+        catch (Exception ex)
+        {
+            ConOut.WriteError($"[V12.Sdk] Warning: could not write the launch descriptor: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -750,6 +839,38 @@ static class PackCommand
         return null;
     }
 
+    /// <summary>
+    /// Parses a size like <c>512m</c>, <c>4gb</c> or a plain byte count. Binary
+    /// suffixes (1024-based) keep part sizes predictable.
+    /// </summary>
+    internal static long ParseSize(string text, string optionName)
+    {
+        string value = text.Trim();
+        if (value.Length == 0)
+            throw new ArgumentException($"{optionName} needs a size, for example 512m or 4g.");
+
+        long multiplier = 1;
+
+        if (value.EndsWith("ib", StringComparison.OrdinalIgnoreCase)) value = value[..^2];
+        else if (value.EndsWith("b", StringComparison.OrdinalIgnoreCase)) value = value[..^1];
+
+        if (value.EndsWith("k", StringComparison.OrdinalIgnoreCase)) { multiplier = 1L << 10; value = value[..^1]; }
+        else if (value.EndsWith("m", StringComparison.OrdinalIgnoreCase)) { multiplier = 1L << 20; value = value[..^1]; }
+        else if (value.EndsWith("g", StringComparison.OrdinalIgnoreCase)) { multiplier = 1L << 30; value = value[..^1]; }
+        else if (value.EndsWith("t", StringComparison.OrdinalIgnoreCase)) { multiplier = 1L << 40; value = value[..^1]; }
+
+        if (!long.TryParse(value, out long number) || number <= 0)
+        {
+            throw new ArgumentException(
+                $"Invalid {optionName} value '{text}'. Use bytes or a suffix like 512m or 4g.");
+        }
+
+        if (number > long.MaxValue / multiplier)
+            throw new ArgumentException($"{optionName} value '{text}' is too large.");
+
+        return number * multiplier;
+    }
+
     static string FormatBytes(long bytes)
     {
         string[] units = { "B", "KB", "MB", "GB" };
@@ -786,6 +907,9 @@ Options:
                             platform's native libraries (resolved at load time).
   -r, --renderer <id>       Installed renderer host to copy (default: monogame)
       --no-renderer         Do not copy a renderer host beside the pak
+      --split <size>        Write numbered parts instead of one pak, e.g. 512m or
+                            4g. Parts are <name>.part001.v12pak and load as one
+                            archive. Implies --no-renderer.
   -c, --copy-target <dir>   Copy the built pak (and renderer) into this directory
       --live-scripts        Pack scripts/*.cs and compile them at load time
                             instead of publishing a precompiled DLL

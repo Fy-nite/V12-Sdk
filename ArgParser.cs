@@ -30,6 +30,9 @@ static class ArgParser
         "--templates",
         "--links",
         "--include",
+        "--device",
+        "--package",
+        "--inbox",
     };
 
     /// <summary>

@@ -89,7 +89,9 @@ static class RendererProjectScaffolder
         host project next to it. The host must:
 
         1. create `GameRoot`
-        2. register the renderer: `root.Registry.Register("IRenderer", new {{rendererClass}}());`
+        2. give the renderer to `RenderFrameProducer`. Do not register it under the
+           legacy `"IRenderer"` registry key; that key is the old
+           `V12.Core.Interfaces.Renderer.IRenderer` path.
         3. register engine services: `BasicRegistry.RegisterAll(root);`
         4. load a sibling `.v12pak` or a world
         5. each frame run `root.V12Tick(dt)`, capture a frame and submit it

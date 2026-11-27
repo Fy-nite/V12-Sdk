@@ -97,8 +97,21 @@ with `V12SDK003` when the feed is missing. Run `vcsdk sync` once to populate it.
 ```
 
 `Finite.V12.Basic` brings `Finite.V12`, Physics, Gravity, Audio, Rendering and
-the Contract runtime. Add `Finite.V12.Paper`, `.Editor`, `.Pak` or `.Rendering`
-only when the code uses them.
+the Contract runtime. Add `Finite.V12.Paper`, `.Editor`, `.Pak`, `.Skeletal` or
+`.Voxel` only when the code uses them.
+
+For a project that wants every runtime module at once, use the dependency-only
+metapackage:
+
+```xml
+<PackageReference Include="Finite.V12.All" Version="$(V12Version)" />
+```
+
+`Finite.V12.All` depends on `Finite.V12`, `.Basic`, `.Physics`, `.Gravity`,
+`.Rendering`, `.Audio`, `.Audio.OwnAudio`, `.Paper`, `.Editor`, `.Pak`,
+`.Skeletal` and `.Voxel`, and ships no assembly of its own. `V12.Bindings` is
+not in it: that package carries Roslyn and is pulled in by `Finite.V12.Pak`
+when a host needs Contract script bindings.
 
 `new renderer` uses `Finite.V12.Rendering` plus the backend SDK
 (`MonoGame.Framework.DesktopGL` or `Godot.NET.Sdk`). Renderer libraries must not
@@ -318,10 +331,12 @@ the Purr feed (`~/.purr/packages`), then writes `~/.purr/sdk/V12.props` with the
 engine version and feed. The feed includes the engine modules (`Finite.V12`,
 `Finite.V12.Physics`, `Finite.V12.Gravity`, `Finite.V12.Rendering`,
 `Finite.V12.Audio`, `Finite.V12.Audio.OwnAudio`, `Finite.V12.Basic`,
-`Finite.V12.Paper`, `Finite.V12.Editor`, `Finite.V12.Pak`) and the Contract
-runtime chain (`Contract.Runtime`, `Contract.Compiler`, `ObjectRT.*`,
-`ObjektRT.*`) that `Finite.V12` depends on. Any additional root-level
-`Finite.V12.*` module is picked up automatically.
+`Finite.V12.Paper`, `Finite.V12.Editor`, `Finite.V12.Pak`,
+`Finite.V12.Skeletal`, `Finite.V12.Voxel`), the dependency-only
+`Finite.V12.All` metapackage, `V12.Bindings`, and the Contract runtime chain
+(`Contract.Runtime`, `Contract.Compiler`, `ObjectRT.*`, `ObjektRT.*`) that
+`Finite.V12` depends on. Any additional root-level `Finite.V12.*` module is
+picked up automatically.
 
 Scaffolded projects import `~/.purr/sdk/V12.props`; that file is the single
 source of truth for `V12Version` and the package feed.

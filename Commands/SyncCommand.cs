@@ -32,9 +32,25 @@ static class SyncCommand
         ("V12.Physics/V12.Physics.csproj", "Finite.V12.Physics"),
         ("V12.Gravity/V12.Gravity.csproj", "Finite.V12.Gravity"),
         ("V12.Basic/V12.Basic.csproj", "Finite.V12.Basic"),
+
+        // Script bindings live inside the V12.Basic submodule but ship as their
+        // own package: Finite.V12.Pak declares V12.Bindings, and NovaV2, the
+        // samples and the architecture tests reference it directly. Packing it
+        // from this path keeps V12.Basic's standalone layout (and its
+        // V12.Bindings.Tests project) intact.
+        ("V12.Basic/libs/V12.Bindings/V12.Bindings.csproj", "V12.Bindings"),
+
         ("V12.Paper/V12.Paper.csproj", "Finite.V12.Paper"),
         ("V12.Editor/V12.Editor.csproj", "Finite.V12.Editor"),
         ("V12.Pak/V12.Pak.csproj", "Finite.V12.Pak"),
+        ("V12.Host/V12.Host.csproj", "Finite.V12.Host"),
+        ("V12.Skeletal/V12.Skeletal.csproj", "Finite.V12.Skeletal"),
+        ("V12.Voxel/V12.Voxel.csproj", "Finite.V12.Voxel"),
+
+        // Dependency-only metapackage. Its ProjectReferences become package
+        // dependencies and it ships no assembly; pack it last so consumers can
+        // resolve every dependency from the same feed pass.
+        ("V12.All/V12.All.csproj", "Finite.V12.All"),
     };
 
     public static int Handle(string[] args)
@@ -377,9 +393,10 @@ Sync Purr packages from the V12-Monorepo into ~/.purr/packages, then write
 Clones/pulls the monorepo and runs dotnet pack for every V12 module: the
 Contract runtime chain (Contract.Runtime, Contract.Compiler, ObjectRT.*,
 ObjektRT.*), Finite.V12, Finite.V12.Physics, Finite.V12.Gravity,
-Finite.V12.Basic, Finite.V12.Pak, Finite.V12.Rendering, Finite.V12.Audio,
-Finite.V12.Audio.OwnAudio, Finite.V12.Paper, Finite.V12.Editor, plus any new
-root-level Finite.V12.* module.
+Finite.V12.Basic, V12.Bindings, Finite.V12.Pak, Finite.V12.Rendering,
+Finite.V12.Audio, Finite.V12.Audio.OwnAudio, Finite.V12.Paper,
+Finite.V12.Editor, Finite.V12.Skeletal, Finite.V12.Voxel, the
+Finite.V12.All metapackage, plus any new root-level Finite.V12.* module.
 
 Options:
   --monorepo <url|path>  Monorepo git URL or local path (default: https://github.com/Fy-nite/V12.git, or the nearest local checkout when run inside one)

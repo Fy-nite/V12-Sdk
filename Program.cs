@@ -34,6 +34,7 @@ static void ShowHelp()
     ConOut.WriteLine("  -r, --renderer <id>     Installed renderer host to copy (default: monogame)");
     ConOut.WriteLine("  --no-renderer           Do not copy a renderer host beside the pak");
     ConOut.WriteLine("  --runtime <rid>         Target RID(s), comma-separated (default: host RID)");
+    ConOut.WriteLine("  --split <size>          Split the pak into numbered parts (e.g. 512m, 4g)");
     ConOut.WriteLine("  --links <mode>          Reference check: off, check, fix (default: check)");
     ConOut.WriteLine("  --strict-links          Fail when any reference is unresolved or ambiguous");
     ConOut.WriteLine();
@@ -43,6 +44,7 @@ static void ShowHelp()
     ConOut.WriteLine("  -m, --manifest <path>   Use this manifest instead of auto-detecting");
     ConOut.WriteLine("      --configuration <c> dotnet build configuration (default: Release)");
     ConOut.WriteLine("      --runtime <rid>     Target RID(s), comma-separated (default: host RID)");
+    ConOut.WriteLine("      --split <size>      Split the pak into numbered parts (e.g. 512m, 4g)");
     ConOut.WriteLine("  -r, --renderer <id>     Installed renderer host to copy (default: monogame)");
     ConOut.WriteLine("      --no-renderer       Do not copy a renderer host beside the pak");
     ConOut.WriteLine("  -c, --copy-target <dir> Copy built pak into this directory");
@@ -63,6 +65,11 @@ static void ShowHelp()
     ConOut.WriteLine("  -r, --renderer <id>     Installed renderer host to copy (default: monogame)");
     ConOut.WriteLine("  --no-renderer           Do not copy a renderer host beside the pak");
     ConOut.WriteLine("  --runtime <rid>         Target RID (default: host RID)");
+    ConOut.WriteLine("  --split <size>          Split the pak into numbered parts (e.g. 512m, 4g)");
+    ConOut.WriteLine("  --reload                Push the built pak to a device and relaunch it");
+    ConOut.WriteLine("  --device <serial>       adb serial (default: the only connected device)");
+    ConOut.WriteLine("  --package <id>          Android package id (default: V12_ANDROID_PACKAGE or export_presets.cfg)");
+    ConOut.WriteLine("  --inbox <dir>           Device directory the pak is pushed to");
     ConOut.WriteLine();
     ConOut.WriteLine("install <package> [options]");
     ConOut.WriteLine("  <package>               Package name (registry) or path to .coi file");
