@@ -37,10 +37,29 @@ static class NewCommand
             ? Path.Combine(Directory.GetCurrentDirectory(), name)
             : Path.GetFullPath(output);
 
+        var languageText = ArgParser.GetOption(args, "--language", "--lang", "-l");
+        var language = DotnetLanguage.CSharp;
+        if (!string.IsNullOrWhiteSpace(languageText))
+        {
+            if (kind != "net")
+            {
+                ConOut.WriteError("Error: --language applies to 'vcsdk new net' only.");
+                return 1;
+            }
+
+            if (!DotnetLanguage.TryParse(languageText, out language))
+            {
+                ConOut.WriteError(
+                    $"Error: unknown language '{languageText}'. Expected one of: " +
+                    $"{DotnetLanguage.SupportedTokens}.");
+                return 1;
+            }
+        }
+
         return kind switch
         {
             "contract" => CreateContract(name, outputDir, ArgParser.GetOption(args, "--type") ?? "exe"),
-            "net" => NetProjectScaffolder.Create(name, outputDir),
+            "net" => NetProjectScaffolder.Create(name, outputDir, language),
             "renderer" => RendererProjectScaffolder.Create(
                 name,
                 outputDir,
@@ -159,13 +178,16 @@ static class NewCommand
 
         Kinds:
           contract            Contract (.ct) game project
-          net                 .NET game pak (C# components + WorldML)
+          net                 .NET game pak (C#, Visual Basic, F# or G# + WorldML)
           renderer            V12 renderer library (new V12.Rendering API)
 
         Options:
           --name, -n <name>   Project name (required)
           -o, --output <dir>  Output directory (default: ./<name>)
           --type <exe|lib>    Contract project type (contract only)
+          -l, --language <l>  .NET language for 'net': cs, vb, fs, gs
+                              (default cs). Aliases such as csharp, vbnet,
+                              fsharp and gsharp are accepted.
           -b, --backend <t>   Renderer backend: none, monogame, godot (default none)
           --id <id>           renderer.json id (renderer only; default lowercased name)
           -h, --help          Show help
@@ -173,10 +195,17 @@ static class NewCommand
         Examples:
           vcsdk new contract --name MyGame
           vcsdk new net --name MyGame
+          vcsdk new net --name MyGame --language vb
           vcsdk new renderer --name MyRenderer --backend monogame
 
         .NET projects reference the engine from the Purr install feed
         (~/.purr/packages). Run `vcsdk sync` once to populate it.
+
+        All .NET languages publish through `dotnet publish` and pack the same way.
+        `--live-scripts` is C# only: the renderer compiles load-time scripts with
+        Roslyn C#, so Visual Basic, F# and G# projects ship a precompiled assembly.
+        G# needs the Gsharp.NET.Sdk toolchain, which the generated project
+        restores from NuGet on first build.
         """);
     }
 }

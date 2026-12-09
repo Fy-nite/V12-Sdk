@@ -84,38 +84,36 @@ static class RendererProjectScaffolder
 
         ## Wiring it into a host
 
+        This folder is the **renderer library**. It must reference
+        `Finite.V12.Rendering` and its backend SDK only. It must not reference
+        `Finite.V12` just to reach `GameRoot`, `World`, components or the service
+        registry.
+
         Either copy this folder into an existing engine host (for example
         `V12.Monogame/` or `NovaV2/`) and add a `ProjectReference`, or create a
-        host project next to it. The host must:
-
-        1. create `GameRoot`
-        2. give the renderer to `RenderFrameProducer`. Do not register it under the
-           legacy `"IRenderer"` registry key; that key is the old
-           `V12.Core.Interfaces.Renderer.IRenderer` path.
-        3. register engine services: `BasicRegistry.RegisterAll(root);`
-        4. load a sibling `.v12pak` or a world
-        5. each frame run `root.V12Tick(dt)`, capture a frame and submit it
-
-        Minimal submit loop:
+        separate host project next to it. The host project, not this library,
+        owns `GameRoot` and composes the frame pipeline:
 
         ```csharp
-        var producer = new RenderFrameProducer(renderer, width, height);
-
-        root.V12Tick(deltaTime);
-        if (root.ConsumeRenderDirty())
+        var host = new HostRuntime(root, new HostRuntimeOptions { /* UI/audio */ });
+        var frameHost = new FrameHost(root, host, renderer, new FrameHostOptions
         {
-            var snapshot = root.CaptureFrame();
-            if (producer.TryBuild(snapshot, environment: null, time, deltaTime, out var lease)
-                && lease is not null)
-            {
-                renderer.Submit(lease);
-            }
-        }
+            TextureLoader = path => MyTextureLoader.Load(path, assetSource),
+            EnvironmentProvider = () => RenderEnvironmentCapture.Capture(root),
+        });
+        root.RenderPipeline = frameHost;
+
+        while (running)
+            root.V12Tick(deltaTime);
         ```
 
-        `RenderFrameProducer`, `GameRoot` and `RenderEnvironmentData` live in
-        `Finite.V12` / `Finite.V12.Rendering`. The host should reference those
-        packages as well.
+        `FrameHost` and `HostRuntime` live in `Finite.V12.Runtime` and are
+        host-side. The renderer receives only `RenderFrameLease` data.
+
+        If the backend needs to open assets, take an `IRenderAssetSource` from
+        the host and call `Resolve`/`TryReadAllBytes`. Do not use
+        `GameRoot.Instance`, `IAssetResolver` or the service registry from the
+        renderer project.
 
         ## Install as a Purr renderer
 

@@ -3,7 +3,7 @@ namespace V12.Sdk.Commands;
 /// <summary>Scaffolds a .NET game pak that references the Purr package feed.</summary>
 static class NetProjectScaffolder
 {
-    public static int Create(string name, string outputDir)
+    public static int Create(string name, string outputDir, DotnetLanguage language)
     {
         if (Directory.Exists(outputDir))
         {
@@ -11,10 +11,11 @@ static class NetProjectScaffolder
             return 1;
         }
 
-        var template = TemplateScaffolder.Find("net");
+        var template = TemplateScaffolder.Find(language.TemplateName);
         if (!Directory.Exists(template))
         {
-            ConOut.WriteError($"Error: template 'net' not found at '{template}'.");
+            ConOut.WriteError(
+                $"Error: template '{language.TemplateName}' ({language.DisplayName}) not found at '{template}'.");
             return 1;
         }
 
@@ -33,16 +34,24 @@ static class NetProjectScaffolder
         };
 
         TemplateScaffolder.Copy(template, outputDir, replacements);
-        RenameIfExists(outputDir, "NetGame.csproj", name + ".csproj");
+
+        // The template ships "NetGame.<ext>"; rename it to the project name so
+        // every language gets the same shape without shipping four copies of
+        // the scaffolding logic.
+        RenameIfExists(
+            outputDir,
+            "NetGame" + language.ProjectExtension,
+            name + language.ProjectExtension);
         Purr.EnsureNuGetConfig(outputDir);
 
-        var scriptName = componentName;
+        var scriptName = componentName + language.SourceExtension;
         TemplateScaffolder.WriteReadme(Path.Combine(outputDir, "README.md"), $$"""
         # {{name}}
 
-        A V12 game pak built with the .NET SDK. The assembly ships components and
-        worlds; the renderer registers every concrete `IComponent` it finds, so no
-        `IV12Gamepack` entry point is required.
+        A V12 game pak built with the .NET SDK in {{language.DisplayName}}.
+        The assembly ships components and worlds; the renderer registers every
+        concrete `IComponent` it finds, so no `IV12Gamepack` entry point is
+        required.
 
         ## Quick Start
 
@@ -52,7 +61,7 @@ static class NetProjectScaffolder
 
         ## Layout
 
-        - `Scripts/{{scriptName}}.cs` - the example component
+        - `Scripts/{{scriptName}}` - the example component
         - `worlds/{{name}}/world.xml` - the scene that attaches it
         - `Directory.Build.props` - imports the Purr SDK properties
 
@@ -72,11 +81,19 @@ static class NetProjectScaffolder
                 "Run 'vcsdk sync' before building this project.");
         }
 
-        ConOut.WriteLine($"Created .NET game pak '{name}' at '{outputDir}'");
-        ConOut.WriteLine($"  {name}.csproj           - project file (class library)");
-        ConOut.WriteLine("  Directory.Build.props   - imports ~/.purr/sdk/V12.props");
-        ConOut.WriteLine($"  Scripts/{scriptName}.cs - component");
-        ConOut.WriteLine($"  worlds/{name}/world.xml - default scene");
+        ConOut.WriteLine($"Created {language.DisplayName} .NET game pak '{name}' at '{outputDir}'");
+
+        var rows = new (string Path, string Note)[]
+        {
+            (name + language.ProjectExtension, "project file (class library)"),
+            ("Directory.Build.props", "imports ~/.purr/sdk/V12.props"),
+            ("Scripts/" + scriptName, "component"),
+            ($"worlds/{name}/world.xml", "default scene"),
+        };
+        var column = rows.Max(row => row.Path.Length) + 2;
+
+        foreach (var (rowPath, note) in rows)
+            ConOut.WriteLine($"  {rowPath.PadRight(column)}- {note}");
         ConOut.WriteLine();
         ConOut.WriteLine("Next steps:");
         ConOut.WriteLine($"  cd \"{outputDir}\"");

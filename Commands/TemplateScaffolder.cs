@@ -12,7 +12,8 @@ static class TemplateScaffolder
 {
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".cs", ".csproj", ".props", ".targets", ".config", ".worldml",
+        ".cs", ".csproj", ".vb", ".vbproj", ".fs", ".fsproj", ".gs", ".gsproj",
+        ".props", ".targets", ".config", ".worldml",
         ".xml", ".json", ".md", ".godot", ".tscn", ".cfg", ".manifest", ".txt",
     };
 

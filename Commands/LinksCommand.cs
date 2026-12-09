@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using V12.Sdk.Links;
 
 namespace V12.Sdk.Commands;
@@ -301,7 +301,7 @@ Selectors:
   @9f3a...                  explicit uid pin
   Door B#PortalComponent    component of that type on the element
   Door B#frame              component by its name attribute
-  Door B#MeshRenderer[2]    second component of that type
+  Door B#MeshRendererComponent[2]    second component of that type
 
 Examples:
   vcsdk links ./MyGame

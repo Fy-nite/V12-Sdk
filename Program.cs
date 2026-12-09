@@ -9,7 +9,7 @@ static void ShowHelp()
     ConOut.WriteLine();
     ConOut.WriteLine("Commands:");
     ConOut.WriteLine("  new contract --name <n> Scaffold a Contract game project");
-    ConOut.WriteLine("  new net --name <n>      Scaffold a .NET game pak");
+    ConOut.WriteLine("  new net --name <n>      Scaffold a .NET game pak (cs, vb, fs or gs)");
     ConOut.WriteLine("  new renderer --name <n> Scaffold a V12 renderer library");
     ConOut.WriteLine("  build [path]            Compile Contract sources and pack .v12pak");
     ConOut.WriteLine("  pack [path]             Publish a .NET project and pack a gamepak .v12pak");
@@ -48,7 +48,7 @@ static void ShowHelp()
     ConOut.WriteLine("  -r, --renderer <id>     Installed renderer host to copy (default: monogame)");
     ConOut.WriteLine("      --no-renderer       Do not copy a renderer host beside the pak");
     ConOut.WriteLine("  -c, --copy-target <dir> Copy built pak into this directory");
-    ConOut.WriteLine("      --live-scripts      Pack .cs sources; compile at load time");
+    ConOut.WriteLine("      --live-scripts      Pack .cs sources; compile at load time (C# only)");
     ConOut.WriteLine("      --no-restore        Skip dotnet restore during publish");
     ConOut.WriteLine("      --links <mode>      Reference check: off, check, fix (default: check)");
     ConOut.WriteLine("      --strict-links      Fail when any reference is unresolved or ambiguous");
@@ -80,8 +80,18 @@ static void ShowHelp()
     ConOut.WriteLine("  -n, --name <name>       Project name (required)");
     ConOut.WriteLine("  -o, --output <dir>      Output directory (default: ./<name>/)");
     ConOut.WriteLine("  --type <exe|lib>        Contract project type (contract only)");
+    ConOut.WriteLine("  -l, --language <l>      cs, vb, fs or gs for 'net' (default cs)");
     ConOut.WriteLine("  -b, --backend <type>    none, monogame, or godot (renderer only)");
     ConOut.WriteLine("  --id <id>               renderer.json id (renderer only)");
+    ConOut.WriteLine();
+    ConOut.WriteLine("sync [options]");
+    ConOut.WriteLine("  --build-renderer <id>   Also build renderer(s) into ~/.purr/renderers/<id>/<rid>");
+    ConOut.WriteLine("                          (novav2, monogame, rockstar; bare = all)");
+    ConOut.WriteLine("  --rid <rid>             Renderer RID(s), comma-separated (default: host RID)");
+    ConOut.WriteLine("  --configuration <c>     Renderer configuration: Debug or Release (default: Release)");
+    ConOut.WriteLine("  --godot <exe>           Godot executable for NovaV2 exports (default: $GODOT or PATH)");
+    ConOut.WriteLine("  --tracy                 Pack/build with Tracy instrumentation (-p:V12Tracy=true)");
+    ConOut.WriteLine("  --property <name=value> Extra MSBuild property for dotnet packs/publishes (repeatable)");
     ConOut.WriteLine();
     ConOut.WriteLine("Run 'vcsdk <command> --help' for more details.");
 }

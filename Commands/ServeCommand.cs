@@ -57,7 +57,7 @@ static class ServeCommand
         if (ctProjPath == null)
         {
             if (PackCommand.FindProject(path) != null) return ServeDotnet(path, args);
-            ConOut.WriteError($"Error: no contract.ctproj or .csproj found in '{path}'.");
+            ConOut.WriteError($"Error: no contract.ctproj or .NET project file found in '{path}'.");
             return 1;
         }
         // Find contracts and XMLs to watch
@@ -130,7 +130,7 @@ static class ServeCommand
         }
 
         ConOut.WriteLine("[V12.Sdk] .NET watch mode — polling every {0}ms", interval);
-        ConOut.WriteLine("[V12.Sdk] Watching .cs/.csproj/content under '{0}'...", path);
+        ConOut.WriteLine("[V12.Sdk] Watching project sources/content under '{0}'...", path);
         ConOut.WriteLine("[V12.Sdk] Press Ctrl+C to stop\n");
 
         var cancelled = false;
@@ -172,7 +172,12 @@ static class ServeCommand
     static List<string> EnumerateDotnetWatchFiles(string root)
     {
         var results = new List<string>();
-        foreach (var pattern in new[] { "*.cs", "*.csproj", "*.xml", "*.worldml", "*.json" })
+        var patterns = DotnetLanguage.All
+            .SelectMany(language => new[] { "*" + language.SourceExtension, "*" + language.ProjectExtension })
+            .Concat(new[] { "*.xml", "*.worldml", "*.json" })
+            .ToArray();
+
+        foreach (var pattern in patterns)
         {
             foreach (var file in Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories))
             {

@@ -8,8 +8,12 @@ namespace V12.Sdk;
 /// to the pak's name so the host picks up the sibling .v12pak automatically.
 /// The renderer build is selected by runtime identifier, so a Windows host is
 /// never copied for a Linux/macOS build (or vice versa).
-/// Single-file hosts copy one file; folder-based hosts (Godot/Nova) copy their
-/// whole per-RID distribution. macOS <c>.app</c> bundles get bundle-aware
+/// Everything beside the renderer executable is copied with it, single-file
+/// hosts included: a single-file <c>dotnet publish</c> embeds its managed
+/// assemblies, but its native libraries (r3d.dll, raylib.dll, ...) and content
+/// folders (Templates/) still sit next to the exe in the publish folder and
+/// are required at launch, so copying only the exe leaves a host that cannot
+/// start. macOS <c>.app</c> bundles get bundle-aware
 /// deployment: the bundle is renamed to the game, CFBundleExecutable and any
 /// external .pck are updated, and the pak is placed in Contents/MacOS where
 /// Nova's executable-sibling lookup finds it.
@@ -64,11 +68,17 @@ static class RendererDeployment
 
         try
         {
-            // Single-file hosts (MonoGame) are just the executable. Folder-based
+            // Copy everything that lives beside the executable into the output
+            // folder, whatever the host shape. Single-file hosts embed their
+            // managed assemblies, but their native libraries and content
+            // folders still sit next to the exe in the publish folder (e.g.
+            // Rockstar ships r3d.dll/raylib.dll/Templates next to its
+            // single-file Rockstar.exe) and are required at launch; folder-based
             // hosts (the Godot/Nova export) need their data_* and native DLLs
-            // alongside the renamed executable.
-            if (!renderer.SingleFile)
-                CopyDistribution(renderer.Directory, outputDir, sourceExe);
+            // alongside too. The exe itself is copied separately below under
+            // the pak's name; CopyDistribution skips it, renderer.json and
+            // *.tmp strays.
+            CopyDistribution(Path.GetDirectoryName(sourceExe)!, outputDir, sourceExe, pakPath);
 
             if (!string.Equals(Path.GetFullPath(sourceExe), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
                 File.Copy(sourceExe, destination, true);
@@ -491,15 +501,23 @@ static class RendererDeployment
     }
 
     /// <summary>
-    /// Mirrors a folder-based renderer distribution next to the pak, skipping
-    /// the source executable (copied separately under the pak's name) and the
-    /// renderer metadata file.
+    /// Mirrors everything beside the renderer executable (the folder the
+    /// executable lives in) next to the pak, preserving the relative layout,
+    /// skipping the source executable (copied separately under the pak's
+    /// name), the renderer metadata file, <c>*.tmp</c> strays, and the pak
+    /// itself (already written to the output folder).
     /// </summary>
-    static void CopyDistribution(string sourceDir, string destinationDir, string sourceExe)
+    static void CopyDistribution(string sourceDir, string destinationDir, string sourceExe, string pakPath)
     {
         var sourceExeFull = Path.GetFullPath(sourceExe);
+        var pakFull = Path.GetFullPath(pakPath);
 
-        foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+        // Materialise before copying anything: the destination can sit under
+        // the source folder, and a lazy enumeration would then pick up the
+        // files being copied and chase its own tail.
+        var files = Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories).ToArray();
+
+        foreach (var file in files)
         {
             var relative = Path.GetRelativePath(sourceDir, file);
             if (string.Equals(relative, "renderer.json", StringComparison.OrdinalIgnoreCase))
@@ -513,6 +531,10 @@ static class RendererDeployment
 
             var target = Path.Combine(destinationDir, relative);
             if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+                continue;
+            // The pak already in the output folder always wins over a
+            // same-named file shipped inside the renderer.
+            if (string.Equals(Path.GetFullPath(target), pakFull, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

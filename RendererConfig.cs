@@ -22,6 +22,7 @@ sealed class RendererConfig
     public string Executable { get; init; } = "";
     public string[] Arguments { get; init; } = Array.Empty<string>();
     public string SourceProject { get; init; } = "";
+    public string? PublishedAtUtc { get; init; }
     public string GamePakMode { get; init; } = "";
 
     /// <summary>

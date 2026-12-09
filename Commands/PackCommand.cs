@@ -126,8 +126,19 @@ static class PackCommand
         if (projectPath == null)
         {
             ConOut.WriteError(
-                $"Error: no .csproj found in '{path}'.\n" +
+                $"Error: no .NET project file found in '{path}' " +
+                $"({DotnetLanguage.ProjectExtensions}).\n" +
                 "Usage: vcsdk pack <path-to-project-or-dir> [options]");
+            return 1;
+        }
+
+        var language = DotnetLanguage.FromProjectPath(projectPath);
+        if (liveScripts && !language.SupportsLiveScripts)
+        {
+            ConOut.WriteError(
+                $"Error: --live-scripts is C# only (got a {language.DisplayName} project). " +
+                "The renderer compiles load-time scripts with Roslyn C#, so this project " +
+                "must ship a precompiled assembly: drop --live-scripts.");
             return 1;
         }
 
@@ -214,7 +225,8 @@ static class PackCommand
 
         if (!liveScripts)
         {
-            if (!StageAssemblies(projectPath, publish, stage, projectName))
+            if (!StageAssemblies(projectPath, publish, stage, projectName,
+                    ReadPakExtensionNames(projectPath)))
                 return 1;
             if (!CheckEngineVersion(publish, renderer, strict))
                 return 1;
@@ -325,6 +337,18 @@ static class PackCommand
                 ? V12PakReader.ReadManifestOnly(() => V12PakMultiStream.Open(files))
                 : V12PakReader.ReadManifestOnly(pakPath);
 
+            // Prefer the pak's declared entry world; fall back to the first
+            // packed world when it names nothing usable.
+            string? launchWorld = null;
+            if (manifest is { Worlds.Count: > 0 })
+            {
+                var picked = string.IsNullOrWhiteSpace(manifest.EntryWorld)
+                    ? null
+                    : manifest.Worlds.FirstOrDefault(w => string.Equals(
+                        w.Name, manifest.EntryWorld, StringComparison.OrdinalIgnoreCase));
+                launchWorld = (picked ?? manifest.Worlds[0]).Name;
+            }
+
             var descriptor = new V12GameDescriptor
             {
                 Pak = pakFileName,
@@ -336,7 +360,7 @@ static class PackCommand
                     : null,
                 Engine = "v12",
                 Xr = manifest?.Xr == true,
-                World = manifest?.Worlds.FirstOrDefault()?.Name,
+                World = launchWorld,
             };
 
             string fileName = multiRuntime
@@ -393,15 +417,18 @@ static class PackCommand
         return Path.Combine(directory, $"{stem}-{runtime}{extension}");
     }
 
-    /// <summary>Finds the project file to pack: a .csproj path, or the single/first .csproj in a directory.</summary>
+    /// <summary>
+    /// Finds the project file to pack: any supported .NET project (C#, Visual
+    /// Basic, F# or G#) named by the path, or the single/first one in a directory.
+    /// </summary>
     internal static string? FindProject(string path)
     {
         if (File.Exists(path))
-            return path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(path) : null;
+            return DotnetLanguage.IsProjectFile(path) ? Path.GetFullPath(path) : null;
 
         if (!Directory.Exists(path)) return null;
 
-        var projects = Directory.GetFiles(path, "*.csproj", SearchOption.TopDirectoryOnly);
+        var projects = DotnetLanguage.FindProjectFiles(path);
         if (projects.Length == 0) return null;
         if (projects.Length == 1) return projects[0];
 
@@ -410,11 +437,16 @@ static class PackCommand
         if (preferred != null) return preferred;
 
         ConOut.WriteError(
-            $"[V12.Sdk] Warning: multiple .csproj files in '{path}'; using '{Path.GetFileName(projects[0])}'.");
+            $"[V12.Sdk] Warning: multiple .NET project files in '{path}'; using '{Path.GetFileName(projects[0])}'.");
         return projects[0];
     }
 
-    static bool StageAssemblies(string projectPath, string publish, string stage, string assemblyName)
+    static bool StageAssemblies(
+        string projectPath,
+        string publish,
+        string stage,
+        string assemblyName,
+        IReadOnlySet<string> pakExtensions)
     {
         var projectDll = Path.Combine(publish, assemblyName + ".dll");
         if (!File.Exists(projectDll))
@@ -454,9 +486,15 @@ static class PackCommand
             // is never in this output and no name-based filter is needed. A game
             // may depend on any NuGet package, including System.* and
             // Microsoft.* ones that the renderer does not carry.
-            if (IsEngineAssembly(simpleName)) continue;
+            // Engine assemblies stay out of the pak because the renderer owns
+            // them. A project can opt a first-party extension back in with
+            // <V12PakExtension Include="V12.Editor" />: that assembly is not in
+            // the renderer, so the pak must carry it. Staging it here keeps the
+            // source of truth the global package store instead of a hand copy.
+            bool pakExtension = pakExtensions.Contains(simpleName);
+            if (IsEngineAssembly(simpleName) && !pakExtension) continue;
 
-            var destination = projectReferences.Contains(simpleName) ? paksDir : binDir;
+            var destination = projectReferences.Contains(simpleName) || pakExtension ? paksDir : binDir;
             File.Copy(dll, Path.Combine(destination, Path.GetFileName(dll)), true);
             CopyPdb(dll, destination);
         }
@@ -495,7 +533,7 @@ static class PackCommand
 
     static void CopyContent(string gameDir, string stage, bool liveScripts, V12PakManifest? manifest)
     {
-        foreach (var name in new[] { "worlds", "assets", "dependencies", "paks" })
+        foreach (var name in new[] { "worlds", "scenes", "assets", "dependencies", "paks" })
         {
             var source = FindDirectory(gameDir, name);
             if (source != null)
@@ -540,8 +578,10 @@ static class PackCommand
         }
         else if (scripts != null)
         {
+            // Compiled sources are already inside the published assembly. Only
+            // non-compiled payloads (.ct/.lua/...) keep their archive layout.
             CopyDirectory(scripts, stagedScripts,
-                file => !string.Equals(Path.GetExtension(file), ".cs", StringComparison.OrdinalIgnoreCase));
+                file => !DotnetLanguage.IsSourceFile(file));
         }
 
         // A project manifest may point outside the canonical folders (for
@@ -649,6 +689,41 @@ static class PackCommand
         catch
         {
             // Best effort: a malformed project file will fail dotnet publish anyway.
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// Assemblies the project explicitly wants inside the pak even though they
+    /// match the engine prefix. Used for first-party extension packages such as
+    /// <c>V12.Editor</c> that the renderer does not ship.
+    /// </summary>
+    static HashSet<string> ReadPakExtensionNames(string projectPath)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var doc = XDocument.Load(projectPath);
+            foreach (var element in doc.Descendants().Where(e => e.Name.LocalName == "V12PakExtension"))
+            {
+                var include = (string?)element.Attribute("Include");
+                if (string.IsNullOrWhiteSpace(include)) continue;
+
+                // "V12.Editor" is an assembly name, not a file name with an
+                // extension. Only strip a real .dll suffix and any path.
+                string name = include.Trim().Replace('\\', '/');
+                int slash = name.LastIndexOf('/');
+                if (slash >= 0) name = name.Substring(slash + 1);
+                if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    name = name.Substring(0, name.Length - 4);
+
+                if (name.Length > 0)
+                    names.Add(name);
+            }
+        }
+        catch
+        {
+            // Best effort; a malformed project fails dotnet publish anyway.
         }
         return names;
     }
@@ -912,7 +987,7 @@ Options:
                             archive. Implies --no-renderer.
   -c, --copy-target <dir>   Copy the built pak (and renderer) into this directory
       --live-scripts        Pack scripts/*.cs and compile them at load time
-                            instead of publishing a precompiled DLL
+                            (C# projects only; other languages publish a DLL)
       --no-restore          Skip dotnet restore during publish
       --links <mode>        Reference check: off, check, fix (default: check)
       --strict-links        Fail when any reference is unresolved or ambiguous

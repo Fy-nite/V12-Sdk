@@ -51,7 +51,7 @@ vcsdk new <contract|net|renderer> --name <name> [options]
 | Kind | What it creates |
 |---|---|
 | `contract` | Contract (`.ct`) game project |
-| `net` | .NET game pak (C# components + WorldML) |
+| `net` | .NET game pak (C#, Visual Basic, F# or G# components + WorldML) |
 | `renderer` | Renderer library targeting `V12.Rendering.IRenderer` |
 
 `--name` is required. The old `vcsdk new <name>` and `vcsdk new-dotnet <name>`
@@ -62,6 +62,7 @@ forms were replaced by this.
 | `--name <name>` | `-n` | Project name (required) | — |
 | `--output <dir>` | `-o` | Output directory | `./<name>/` |
 | `--type <exe\|lib>` | — | Contract project type | `exe` |
+| `--language <l>` | `-l` | `net` language: `cs`, `vb`, `fs`, `gs` | `cs` |
 | `--backend <type>` | `-b` | Renderer backend: `none`, `monogame`, `godot` | `none` |
 | `--id <id>` | — | `renderer.json` id | lowercased name |
 
@@ -70,8 +71,35 @@ forms were replaced by this.
 ```bash
 vcsdk new contract --name MyGame
 vcsdk new net --name MyGame
+vcsdk new net --name MyGame --language vb
 vcsdk new renderer --name MyRenderer --backend monogame
 ```
+
+#### .NET languages
+
+`new net` scaffolds C#, Visual Basic, F# or G#. Pick one with `--language`
+(aliases such as `csharp`, `vbnet`, `fsharp` and `gsharp` are accepted). Each
+language has its own bundled template and its own project file:
+
+| `--language` | Project | Source | Template |
+|---|---|---|---|
+| `cs` | `.csproj` | `.cs` | `templates/net` |
+| `vb` | `.vbproj` | `.vb` | `templates/net-vb` |
+| `fs` | `.fsproj` | `.fs` | `templates/net-fs` |
+| `gs` | `.gsproj` | `.gs` | `templates/net-gs` |
+
+Packing is language-agnostic: `vcsdk build` and `vcsdk pack` discover any of
+those project files and publish through `dotnet publish`, so a VB, F# or G#
+project produces the same `.v12pak` with a precompiled component assembly.
+Two language-specific notes:
+
+- **`--live-scripts` is C# only.** Live mode ships sources and the renderer
+  compiles them at load time with Roslyn C#, so `pack` rejects the flag for the
+  other languages. They always ship a compiled DLL.
+- **G# is pre-1.0.** The generated `.gsproj` pins `Gsharp.NET.Sdk/0.5.767`,
+  which carries the `gsc` compiler. `dotnet restore` pulls it from NuGet, so no
+  extra install is needed; bump the pinned version when you update the
+  toolchain.
 
 #### Purr install model
 
@@ -136,9 +164,9 @@ vcsdk build [path] [options]
 
 Builds a Contract game project: finds `contract.ctproj`, runs `ccl build`, then packs everything into a `.v12pak`.
 
-When the directory contains a `.csproj` (and no `contract.ctproj`),
-`vcsdk build` delegates to `vcsdk pack` so .NET projects are published instead
-of shipping C# sources.
+When the directory contains a .NET project file (`.csproj`, `.vbproj`,
+`.fsproj` or `.gsproj`) and no `contract.ctproj`, `vcsdk build` delegates to
+`vcsdk pack` so .NET projects are published instead of shipping source files.
 
 | Option | Alias | Description | Default |
 |--------|-------|-------------|---------|
@@ -190,11 +218,11 @@ vcsdk build ./MyGodotGame -m ./MyGodotGame/build.manifest.json
 vcsdk pack [path] [options]
 ```
 
-Runs `dotnet publish` for a `.csproj`, stages the project assembly into
-`paks/`, dependency DLLs into `bin/`, and packs a `.v12pak`. The renderer loads
-the assembly and registers every concrete `IComponent` it contains, so no C# is
-compiled at load time. An `IV12Gamepack` entry point is optional; component
-classes are enough.
+Runs `dotnet publish` for a .NET project (C#, Visual Basic, F# or G#), stages
+the project assembly into `paks/`, dependency DLLs into `bin/`, and packs a
+`.v12pak`. The renderer loads the assembly and registers every concrete
+`IComponent` it contains, so no source is compiled at load time. An
+`IV12Gamepack` entry point is optional; component classes are enough.
 
 When a `manifest.json` is present, it is used and augmented with the built
 assembly (and `scripts/*.cs` in live mode). Otherwise a manifest is generated
@@ -210,7 +238,7 @@ from the staged layout.
 | `--no-renderer` | — | Do not copy a renderer host | *(false)* |
 | `--runtime <rid>` | — | Target RID(s), comma-separated or repeated | host RID |
 | `--copy-target <dir>` | `-c` | Copy the built pak into this directory | *(none)* |
-| `--live-scripts` | — | Pack `scripts/*.cs`; compile at load time | *(false)* |
+| `--live-scripts` | — | Pack `scripts/*.cs`; compile at load time (C# projects only) | *(false)* |
 | `--no-restore` | — | Skip `dotnet restore` during publish | *(false)* |
 | `--strict` | — | Fail when the project's V12 version differs from the renderer's | *(false)* |
 
@@ -248,7 +276,18 @@ Renderer installs are per-RID:
 
 `vcsdk pack`/`vcsdk build` default to the host RID and only copy a renderer
 build for that RID. Legacy flat installs (`renderers/<id>/renderer.json`) still
-work. To publish the renderers themselves for several platforms:
+work. The supported way to install renderer slots is from `sync`, which packs
+the feed and builds the hosts in one step:
+
+```bash
+vcsdk sync --build-renderer novav2 --rid win-x64,linux-x64,linux-arm64
+vcsdk sync --build-renderer rockstar --rid win-x64,linux-x64,osx-arm64
+```
+
+NovaV2 RIDs must have a matching preset in `NovaV2.Host/export_presets.cfg`
+(today: `win-x64`, `linux-x64`, `linux-arm64`), so the macOS example above is
+Rockstar-only. The standalone scripts below remain for their extra options.
+To publish the dotnet renderers themselves for several platforms:
 
 ```bash
 pwsh tools/build-renderers.ps1 -RuntimeIdentifier win-x64,linux-x64,osx-arm64
@@ -289,7 +328,7 @@ identity before distributing it.
 vcsdk serve [path] [options]
 ```
 
-Watches `.ct` and `.xml` files, automatically recompiling and repacking when changes are detected. For `.csproj` projects it watches `.cs`/`.csproj`/content and reruns `vcsdk pack` instead.
+Watches `.ct` and `.xml` files, automatically recompiling and repacking when changes are detected. For .NET projects (any language) it watches sources, project files, and content and reruns `vcsdk pack` instead.
 
 | Option | Alias | Description | Default |
 |--------|-------|-------------|---------|
@@ -353,6 +392,12 @@ source of truth for `V12Version` and the package feed.
 | `--force` | `-f` | Continue when a module fails to pack | *(false)* |
 | `--no-build` | — | Pass `--no-build` to `dotnet pack` | *(false)* |
 | `--verbose` | — | Verbose pack output | *(false)* |
+| `--tracy` | — | Pack (and build renderers) with Tracy instrumentation: adds `-p:V12Tracy=true` to every dotnet pack/publish and to the Godot export environment; the root `Directory.Build.props` turns it into the `TRACY` define | *(false)* |
+| `--property <name=value>` | — | Extra MSBuild property passed to every dotnet pack/publish (repeatable); also handed to Godot's C# build through the environment | *(none)* |
+| `--build-renderer <id>` | `-r`, `--renderer` | Also build renderer(s) into `~/.purr/renderers/<id>/<rid>` after packing. Repeatable or comma-separated; bare (or `all`) builds every known renderer | *(none)* |
+| `--rid <rid>` | `--runtime` | Renderer RID(s) to build, comma-separated or repeated. `mac-*`/`macos-*` are accepted for `osx-*` | host RID |
+| `--configuration <c>` | — | Renderer build configuration: `Debug` or `Release` (dotnet publish configuration; Godot `export-debug`/`export-release`) | `Release` |
+| `--godot <exe>` | — | Godot executable for the NovaV2 export | `$GODOT`, then `godot`/`godot_mono` on PATH |
 
 **Examples:**
 
@@ -363,12 +408,50 @@ vcsdk sync
 # Pack a specific local checkout with a dev version
 vcsdk sync --monorepo ../V12-Monorepo --dev
 
-# Diagnose what sync will build without packing anything
-vcsdk sync --list
+# Pack with Tracy instrumentation (zones/plots compiled in), and install
+# the NovaV2 renderer for the RIDs that have a preset in
+# NovaV2.Host/export_presets.cfg
+vcsdk sync --tracy --build-renderer novav2 --rid win-x64,linux-x64,linux-arm64
+
+# Pass an arbitrary MSBuild property through the same pipeline
+vcsdk sync --property TreatWarningsAsErrors=false
+
+# Pack and build every known renderer for the host RID
+vcsdk sync --build-renderer
+
+# Diagnose what sync will build without packing or building anything
+vcsdk sync --build-renderer novav2 --rid win-x64 --list
 
 # Force a clean re-clone when the cached monorepo is stale
 vcsdk sync --fresh
 ```
+
+#### Renderer builds from sync
+
+Sync alone only packs the NuGet feed; `--build-renderer` additionally builds
+the renderer hosts from the same synced monorepo source, stamped with the
+same package version, and installs each into
+`~/.purr/renderers/<id>/<rid>/` with a `renderer.json`, so
+`vcsdk build -r <id>` works on a fresh machine (or after an update) without
+remembering the separate install scripts. Known renderers: `novav2`
+(alias `nova`) and `rockstar`. The discontinued MonoGame/Pulsar host is not
+offered by sync; `tools/build-renderers.ps1` can still publish it.
+
+Validation happens before packing: unknown renderer ids, a missing Godot
+executable, or a NovaV2 RID with no matching export preset fail immediately
+listing what is available. NovaV2 presets are discovered from
+`NovaV2/NovaV2.Host/export_presets.cfg` (platform + architecture), so adding
+a macOS preset in the Godot editor makes `--rid osx-x64` buildable with no
+SDK change; until then it errors listing the supported RIDs. After a
+successful NovaV2 export, any `Finite.V12.*` assembly the export is missing
+is filled in from the just-packed feed and verified present.
+
+If a renderer fails to build, sync stops there; pass `--force` to keep
+building the remaining renderers (sync still exits nonzero at the end if any
+requested renderer failed). The older scripts
+(`tools/build-renderers.ps1`, `tools/install-novav2-renderer.ps1`) remain for
+their extra options (framework-dependent publishes, kept symbols, custom
+preset names).
 
 ---
 
@@ -474,12 +557,16 @@ V12.Sdk/
 │   ├── ServeCommand.cs         ← vcsdk serve
 │   ├── InstallCommand.cs       ← vcsdk install
 │   ├── NewCommand.cs           ← vcsdk new <kind> --name
+│   ├── DotnetLanguage.cs       ← cs/vb/fs/gs project + source descriptor
 │   ├── NetProjectScaffolder.cs ← new net
 │   ├── RendererProjectScaffolder.cs ← new renderer
 │   └── TemplateScaffolder.cs   ← template copy + placeholder replacement
 ├── templates/
 │   ├── mygame/                 ← Contract named template
-│   ├── net/                    ← .NET game pak
+│   ├── net/                    ← .NET game pak (C#)
+│   ├── net-vb/                 ← .NET game pak (Visual Basic)
+│   ├── net-fs/                 ← .NET game pak (F#)
+│   ├── net-gs/                 ← .NET game pak (G#)
 │   └── renderer/
 │       ├── none/
 │       ├── monogame/

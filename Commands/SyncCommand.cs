@@ -32,6 +32,7 @@ static class SyncCommand
         ("V12.Physics/V12.Physics.csproj", "Finite.V12.Physics"),
         ("V12.Gravity/V12.Gravity.csproj", "Finite.V12.Gravity"),
         ("V12.Basic/V12.Basic.csproj", "Finite.V12.Basic"),
+        ("V12.Vehicle/V12.Vehicle.csproj", "Finite.V12.Vehicle"),
 
         // Script bindings live inside the V12.Basic submodule but ship as their
         // own package: Finite.V12.Pak declares V12.Bindings, and NovaV2, the
@@ -41,6 +42,7 @@ static class SyncCommand
         ("V12.Basic/libs/V12.Bindings/V12.Bindings.csproj", "V12.Bindings"),
 
         ("V12.Paper/V12.Paper.csproj", "Finite.V12.Paper"),
+        ("V12.Runtime/V12.Runtime.csproj", "Finite.V12.Runtime"),
         ("V12.Editor/V12.Editor.csproj", "Finite.V12.Editor"),
         ("V12.Pak/V12.Pak.csproj", "Finite.V12.Pak"),
         ("V12.Host/V12.Host.csproj", "Finite.V12.Host"),
@@ -71,6 +73,75 @@ static class SyncCommand
         var dev = args.Contains("--dev") || args.Contains("-d");
         var listOnly = args.Contains("--list") || args.Contains("--dry-run");
         var fresh = args.Contains("--fresh");
+
+        // Optional renderer builds, installed into ~/.purr/renderers/<id>/<rid>
+        // after the pack phase. --build-renderer may be repeated or
+        // comma-separated, and may be given bare (no value) to build every
+        // known renderer. --rid/--runtime select the target arch/OS list.
+        var rendererIds = ArgParser.GetOptions(args, "--build-renderer", "--renderer", "-r");
+        var buildRenderers = rendererIds.Count > 0
+            || args.Any(a => a is "--build-renderer" or "--renderer" or "-r"
+                || a.StartsWith("--build-renderer=", StringComparison.OrdinalIgnoreCase)
+                || a.StartsWith("--renderer=", StringComparison.OrdinalIgnoreCase));
+        var rendererRids = ArgParser.GetOptions(args, "--rid", "--RID", "--runtime", "--runtime-identifier")
+            .Select(RendererBuilder.NormalizeRid)
+            .Where(r => r.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (rendererRids.Count == 0) rendererRids.Add(Purr.HostRuntimeIdentifier);
+
+        var rendererConfiguration = ArgParser.GetOption(args, "--configuration") ?? "Release";
+        if (!string.Equals(rendererConfiguration, "Debug", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(rendererConfiguration, "Release", StringComparison.OrdinalIgnoreCase))
+        {
+            ConOut.WriteError($"[sync] Error: --configuration must be Debug or Release (got '{rendererConfiguration}').");
+            return 1;
+        }
+        rendererConfiguration = string.Equals(rendererConfiguration, "Debug", StringComparison.OrdinalIgnoreCase)
+            ? "Debug"
+            : "Release";
+
+        var godotOpt = ArgParser.GetOption(args, "--godot");
+
+        // Extra MSBuild properties for every dotnet pack/publish this sync
+        // runs. --tracy is the common case (-p:V12Tracy=true, which the root
+        // Directory.Build.props turns into the TRACY define); --property
+        // passes arbitrary Name=Value pairs through the same pipeline.
+        // Renderer builds get the same properties: -p: on dotnet publish,
+        // environment variables for Godot's own C# build.
+        var tracy = args.Contains("--tracy");
+        var msbuildProps = new List<string>();
+        if (tracy) msbuildProps.Add("V12Tracy=true");
+        foreach (var prop in ArgParser.GetOptions(args, "--property"))
+        {
+            var eq = prop.IndexOf('=');
+            if (eq <= 0)
+            {
+                ConOut.WriteError($"[sync] Error: --property must be in Name=Value form (got '{prop}').");
+                return 1;
+            }
+
+            // --tracy already set V12Tracy; an explicit duplicate would fight it.
+            if (tracy && string.Equals(prop[..eq], "V12Tracy", StringComparison.OrdinalIgnoreCase)) continue;
+            msbuildProps.Add(prop);
+        }
+
+        List<RendererBuilder.RendererDef>? selectedRenderers = null;
+        if (buildRenderers)
+        {
+            if (!RendererBuilder.TrySelectRenderers(rendererIds, out selectedRenderers, out var selectError))
+            {
+                ConOut.WriteError($"[sync] Error: {selectError}");
+                return 1;
+            }
+
+            // Fail fast on a bad explicit Godot path instead of after the pack.
+            if (!string.IsNullOrWhiteSpace(godotOpt) && !File.Exists(godotOpt))
+            {
+                ConOut.WriteError($"[sync] Error: --godot path does not exist: {godotOpt}");
+                return 1;
+            }
+        }
 
         // Resolve version
         var version = versionOpt ?? TryReadV12VersionFromMonorepo() ?? "1.0.0";
@@ -190,16 +261,44 @@ static class SyncCommand
             return 1;
         }
 
+        // Resolve the renderer plan before packing (and before --list exits)
+        // so unknown ids/RIDs and a missing Godot fail fast with a clear
+        // message instead of after the pack phase.
+        List<RendererBuilder.RendererPlan>? rendererPlans = null;
+        string? godotExe = null;
+        if (buildRenderers)
+        {
+            godotExe = RendererBuilder.FindGodot(godotOpt, out var godotError);
+            if (godotError != null)
+            {
+                ConOut.WriteError($"[sync] Error: {godotError}");
+                return 1;
+            }
+
+            if (!RendererBuilder.TryBuildPlans(monorepoDir!, selectedRenderers!, rendererRids, godotExe,
+                    out rendererPlans, out var planError))
+            {
+                ConOut.WriteError($"[sync] Error: {planError}");
+                return 1;
+            }
+        }
+
         if (listOnly)
         {
             ConOut.WriteLine($"[sync] Discovered {modules.Count} module(s):");
             foreach (var module in modules)
                 ConOut.WriteLine($"  {module.PackageId,-34} {module.ProjectPath}");
+            if (msbuildProps.Count > 0)
+                ConOut.WriteLine($"[sync] MSBuild properties: {string.Join(", ", msbuildProps)}");
+            if (buildRenderers)
+                RendererBuilder.PrintPlans(rendererPlans!, godotExe, rendererConfiguration);
             return 0;
         }
 
         ConOut.WriteLine($"[sync] Packing {modules.Count} module(s) v{version} -> {packagesDir}");
         ConOut.WriteLine($"       {string.Join(", ", modules.Select(m => m.PackageId))}");
+        if (msbuildProps.Count > 0)
+            ConOut.WriteLine($"[sync] MSBuild properties: {string.Join(", ", msbuildProps)}");
 
         var verbosity = verbose ? "minimal" : "quiet";
         var packed = 0;
@@ -207,6 +306,8 @@ static class SyncCommand
         {
             ConOut.WriteLine($"[sync] Packing {module.PackageId} ({Path.GetFileName(module.ProjectPath)})...");
             var args2 = $"pack \"{module.ProjectPath}\" -c Release -o \"{packagesDir}\" -p:Version={version} -p:GeneratePackageOnBuild=false -p:DebugSymbols=true -p:DebugType=portable --nologo -v {verbosity}";
+            if (msbuildProps.Count > 0)
+                args2 += " " + string.Join(" ", msbuildProps.Select(RendererBuilder.FormatMsBuildProperty));
             if (noBuild) args2 += " --no-build";
             var exit = PwshUtil.RunProcess("dotnet", args2, Path.GetDirectoryName(module.ProjectPath)!);
             if (exit != 0)
@@ -259,6 +360,28 @@ static class SyncCommand
             ConOut.WriteLine($"[sync] Mirrored to {legacy}");
         }
 
+        // Optional renderer phase: the hosts are built from the same synced
+        // source and stamped with the same version, so the slots in
+        // ~/.purr/renderers/<id>/<rid> match the feed just packed.
+        List<string>? rendererFailures = null;
+        if (buildRenderers)
+        {
+            ConOut.WriteLine();
+            ConOut.WriteLine("[sync] Building renderer(s)...");
+            rendererFailures = RendererBuilder.BuildAll(
+                rendererPlans!, version, packagesDir, rendererConfiguration, godotExe, msbuildProps, verbose, force);
+            if (rendererFailures.Count > 0)
+            {
+                ConOut.WriteError($"[sync] {rendererFailures.Count} renderer build(s) failed:");
+                foreach (var failure in rendererFailures)
+                    ConOut.WriteError($"  {failure}");
+            }
+            else
+            {
+                ConOut.WriteLine($"[sync] Built {rendererPlans!.Count} renderer(s) -> {Purr.RenderersDir}");
+            }
+        }
+
         ConOut.WriteLine($"\n[sync] Done. Packed {packed} package(s) v{version} -> {packagesDir}");
         ConOut.WriteLine($"[sync] Feed ready. Try: vcsdk build");
         if (Directory.GetFiles(packagesDir, "*.nupkg").Length == 0)
@@ -269,7 +392,10 @@ static class SyncCommand
         foreach (var f in Directory.GetFiles(packagesDir, "*.nupkg").OrderByDescending(f => new FileInfo(f).LastWriteTime).Take(5))
             ConOut.WriteLine($"  {Path.GetFileName(f)}");
 
-        return 0;
+        // --force keeps a renderer failure from stopping the remaining
+        // builds, but a requested renderer that did not build is still a
+        // failed sync.
+        return rendererFailures is { Count: > 0 } ? 1 : 0;
     }
 
     /// <summary>
@@ -395,7 +521,7 @@ Contract runtime chain (Contract.Runtime, Contract.Compiler, ObjectRT.*,
 ObjektRT.*), Finite.V12, Finite.V12.Physics, Finite.V12.Gravity,
 Finite.V12.Basic, V12.Bindings, Finite.V12.Pak, Finite.V12.Rendering,
 Finite.V12.Audio, Finite.V12.Audio.OwnAudio, Finite.V12.Paper,
-Finite.V12.Editor, Finite.V12.Skeletal, Finite.V12.Voxel, the
+Finite.V12.Runtime, Finite.V12.Editor, Finite.V12.Skeletal, Finite.V12.Voxel, the
 Finite.V12.All metapackage, plus any new root-level Finite.V12.* module.
 
 Options:
@@ -410,6 +536,39 @@ Options:
   --no-build             Pass --no-build to dotnet pack
   --verbose              Verbose pack output
   -h, --help             Show help
+
+Renderer builds (optional, after packing):
+
+  --build-renderer <id>  Build renderer(s) into ~/.purr/renderers/<id>/<rid>
+                         and write renderer.json. Repeatable or
+                         comma-separated (novav2, rockstar; alias
+                         nova=novav2). Given bare, or as 'all', builds every
+                         known renderer. Also accepted: -r, --renderer.
+  --rid <rid>            Renderer RID(s) to build, comma-separated or
+                         repeated (default: host RID). mac-*/macos-* are
+                         accepted for osx-*. Also accepted: --runtime.
+                         NovaV2 only builds RIDs that have a matching preset
+                         in NovaV2.Host/export_presets.cfg.
+  --configuration <c>    Renderer build configuration: Debug or Release
+                         (default: Release). Applies to dotnet publish and
+                         to the Godot export (export-debug/export-release).
+  --godot <exe>          Godot executable for the NovaV2 export (default:
+                         $GODOT, then godot/godot_mono on PATH).
+
+Build properties (apply to every dotnet pack/publish sync runs, and to the
+Godot C# build through the environment):
+
+  --tracy                Pack and build renderers with Tracy instrumentation:
+                         adds -p:V12Tracy=true everywhere (the root
+                         Directory.Build.props turns it into the TRACY define).
+  --property <name=value>  Extra MSBuild property, repeatable (e.g.
+                         --property TreatWarningsAsErrors=false).
+
+Examples:
+  vcsdk sync --tracy --build-renderer novav2 --rid win-x64
+  vcsdk sync --build-renderer novav2 --rid win-x64,linux-x64,linux-arm64
+  vcsdk sync --build-renderer rockstar --rid win-x64,osx-x64
+  vcsdk sync --build-renderer
 
 Env:
   V12_MONOREPO_URL       Override default monorepo URL
