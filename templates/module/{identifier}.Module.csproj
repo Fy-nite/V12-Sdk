@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      A module is a plain class library loaded into the running game process
+      through the host's assembly loader, so it must share the engine's type
+      identity: reference Finite.V12 only, and do not copy a second V12.dll
+      into the modules folder. Add Basic/Paper/etc. only when the code uses
+      them.
+    -->
+    <PackageReference Include="Finite.V12" Version="$(V12Version)" />
+  </ItemGroup>
+
+</Project>

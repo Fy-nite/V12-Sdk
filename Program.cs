@@ -11,6 +11,7 @@ static void ShowHelp()
     ConOut.WriteLine("  new contract --name <n> Scaffold a Contract game project");
     ConOut.WriteLine("  new net --name <n>      Scaffold a .NET game pak (cs, vb, fs or gs)");
     ConOut.WriteLine("  new renderer --name <n> Scaffold a V12 renderer library");
+    ConOut.WriteLine("  new module --name <n>   Scaffold a V12 module (IV12Module)");
     ConOut.WriteLine("  build [path]            Compile Contract sources and pack .v12pak");
     ConOut.WriteLine("  pack [path]             Publish a .NET project and pack a gamepak .v12pak");
     ConOut.WriteLine("  schema [path]           Generate components.schema.xml (ref-only metadata)");
@@ -76,7 +77,7 @@ static void ShowHelp()
     ConOut.WriteLine("  -x, --compiler <exe>    Contract compiler (default: ccl)");
     ConOut.WriteLine();
     ConOut.WriteLine("new <kind> --name <name> [options]");
-    ConOut.WriteLine("  <kind>                  contract, net, or renderer");
+    ConOut.WriteLine("  <kind>                  contract, net, renderer, or module");
     ConOut.WriteLine("  -n, --name <name>       Project name (required)");
     ConOut.WriteLine("  -o, --output <dir>      Output directory (default: ./<name>/)");
     ConOut.WriteLine("  --type <exe|lib>        Contract project type (contract only)");
@@ -86,7 +87,7 @@ static void ShowHelp()
     ConOut.WriteLine();
     ConOut.WriteLine("sync [options]");
     ConOut.WriteLine("  --build-renderer <id>   Also build renderer(s) into ~/.purr/renderers/<id>/<rid>");
-    ConOut.WriteLine("                          (novav2, monogame, rockstar; bare = all)");
+    ConOut.WriteLine("                          (novav2, rockstar, headless; bare = all)");
     ConOut.WriteLine("  --rid <rid>             Renderer RID(s), comma-separated (default: host RID)");
     ConOut.WriteLine("  --configuration <c>     Renderer configuration: Debug or Release (default: Release)");
     ConOut.WriteLine("  --godot <exe>           Godot executable for NovaV2 exports (default: $GODOT or PATH)");

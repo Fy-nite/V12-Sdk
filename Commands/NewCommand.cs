@@ -17,12 +17,12 @@ static class NewCommand
         var rawKind = ArgParser.GetPositional(args, 0);
         if (string.IsNullOrWhiteSpace(rawKind))
         {
-            ConOut.WriteError("Error: missing project kind.\nUsage: vcsdk new <contract|net|renderer> --name <name>");
+            ConOut.WriteError("Error: missing project kind.\nUsage: vcsdk new <contract|net|renderer|module> --name <name>");
             return 1;
         }
 
         var kind = rawKind.ToLowerInvariant();
-        if (kind is not ("contract" or "net" or "renderer"))
+        if (kind is not ("contract" or "net" or "renderer" or "module"))
             return UnknownKind(rawKind);
 
         var name = ArgParser.GetOption(args, "--name", "-n");
@@ -60,6 +60,7 @@ static class NewCommand
         {
             "contract" => CreateContract(name, outputDir, ArgParser.GetOption(args, "--type") ?? "exe"),
             "net" => NetProjectScaffolder.Create(name, outputDir, language),
+            "module" => ModuleProjectScaffolder.Create(name, outputDir),
             "renderer" => RendererProjectScaffolder.Create(
                 name,
                 outputDir,
@@ -73,8 +74,8 @@ static class NewCommand
     private static int UnknownKind(string kind)
     {
         ConOut.WriteError(
-            $"Error: unknown project kind '{kind}'. Expected one of: contract, net, renderer.\n" +
-            "Usage: vcsdk new <contract|net|renderer> --name <name>");
+            $"Error: unknown project kind '{kind}'. Expected one of: contract, net, renderer, module.\n" +
+            "Usage: vcsdk new <contract|net|renderer|module> --name <name>");
         return 1;
     }
 
@@ -180,6 +181,7 @@ static class NewCommand
           contract            Contract (.ct) game project
           net                 .NET game pak (C#, Visual Basic, F# or G# + WorldML)
           renderer            V12 renderer library (new V12.Rendering API)
+          module              V12 module (IV12Module loaded into a running game)
 
         Options:
           --name, -n <name>   Project name (required)
@@ -197,9 +199,15 @@ static class NewCommand
           vcsdk new net --name MyGame
           vcsdk new net --name MyGame --language vb
           vcsdk new renderer --name MyRenderer --backend monogame
+          vcsdk new module --name MyOverlay
 
         .NET projects reference the engine from the Purr install feed
         (~/.purr/packages). Run `vcsdk sync` once to populate it.
+
+        `module` is C# only and ships a working example: an `IV12Module` that
+        adds a clickable screen-space button to the live `GameRoot`. Build it
+        with `dotnet build`, copy the DLL into a game's `modules/` folder,
+        and launch that game with `--modules`.
 
         All .NET languages publish through `dotnet publish` and pack the same way.
         `--live-scripts` is C# only: the renderer compiles load-time scripts with

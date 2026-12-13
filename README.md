@@ -45,7 +45,7 @@ when output is redirected, when `NO_COLOR` is set, or when `TERM=dumb`. Use
 ### `new` — Scaffold a project
 
 ```bash
-vcsdk new <contract|net|renderer> --name <name> [options]
+vcsdk new <contract|net|renderer|module> --name <name> [options]
 ```
 
 | Kind | What it creates |
@@ -53,6 +53,7 @@ vcsdk new <contract|net|renderer> --name <name> [options]
 | `contract` | Contract (`.ct`) game project |
 | `net` | .NET game pak (C#, Visual Basic, F# or G# components + WorldML) |
 | `renderer` | Renderer library targeting `V12.Rendering.IRenderer` |
+| `module` | Module class library (`IV12Module`) loaded into a running game; ships a screen-button example |
 
 `--name` is required. The old `vcsdk new <name>` and `vcsdk new-dotnet <name>`
 forms were replaced by this.
@@ -73,6 +74,7 @@ vcsdk new contract --name MyGame
 vcsdk new net --name MyGame
 vcsdk new net --name MyGame --language vb
 vcsdk new renderer --name MyRenderer --backend monogame
+vcsdk new module --name MyOverlay
 ```
 
 #### .NET languages
@@ -103,7 +105,7 @@ Two language-specific notes:
 
 #### Purr install model
 
-`.NET` projects created by `new net` and `new renderer` reference the engine from
+`.NET` projects created by `new net`, `new renderer` and `new module` reference the engine from
 `~/.purr`, not from a monorepo checkout:
 
 ```
@@ -137,13 +139,21 @@ metapackage:
 
 `Finite.V12.All` depends on `Finite.V12`, `.Basic`, `.Physics`, `.Gravity`,
 `.Rendering`, `.Audio`, `.Audio.OwnAudio`, `.Paper`, `.Editor`, `.Pak`,
-`.Skeletal` and `.Voxel`, and ships no assembly of its own. `V12.Bindings` is
-not in it: that package carries Roslyn and is pulled in by `Finite.V12.Pak`
+`.Skeletal` and `.Voxel`, and ships no assembly of its own. `Finite.V12.Bindings`
+is not in it: that package carries Roslyn and is pulled in by `Finite.V12.Pak`
 when a host needs Contract script bindings.
 
 `new renderer` uses `Finite.V12.Rendering` plus the backend SDK
 (`MonoGame.Framework.DesktopGL` or `Godot.NET.Sdk`). Renderer libraries must not
 reference `V12.Components.*`.
+
+`new module` uses `Finite.V12` only (modules share the host's engine type
+identity, so never ship a second engine DLL in `modules/`). It scaffolds a
+working `IV12Module` example that adds a clickable screen-space button to the
+live `GameRoot`: build with `dotnet build -c Release`, copy
+`bin/Release/net10.0/<Name>.Module.dll` into a game's `modules/` folder, and
+launch that game with `--modules` (NovaV2: `-- --modules`). See
+[MODULES.md](../Docs/MODULES.md) in the monorepo for the module contract.
 
 #### Working on the engine itself
 
@@ -282,6 +292,7 @@ the feed and builds the hosts in one step:
 ```bash
 vcsdk sync --build-renderer novav2 --rid win-x64,linux-x64,linux-arm64
 vcsdk sync --build-renderer rockstar --rid win-x64,linux-x64,osx-arm64
+vcsdk sync --build-renderer headless --rid win-x64,linux-x64
 ```
 
 NovaV2 RIDs must have a matching preset in `NovaV2.Host/export_presets.cfg`
@@ -372,7 +383,7 @@ engine version and feed. The feed includes the engine modules (`Finite.V12`,
 `Finite.V12.Audio`, `Finite.V12.Audio.OwnAudio`, `Finite.V12.Basic`,
 `Finite.V12.Paper`, `Finite.V12.Editor`, `Finite.V12.Pak`,
 `Finite.V12.Skeletal`, `Finite.V12.Voxel`), the dependency-only
-`Finite.V12.All` metapackage, `V12.Bindings`, and the Contract runtime chain
+`Finite.V12.All` metapackage, `Finite.V12.Bindings`, and the Contract runtime chain
 (`Contract.Runtime`, `Contract.Compiler`, `ObjectRT.*`, `ObjektRT.*`) that
 `Finite.V12` depends on. Any additional root-level `Finite.V12.*` module is
 picked up automatically.
@@ -434,8 +445,9 @@ same package version, and installs each into
 `~/.purr/renderers/<id>/<rid>/` with a `renderer.json`, so
 `vcsdk build -r <id>` works on a fresh machine (or after an update) without
 remembering the separate install scripts. Known renderers: `novav2`
-(alias `nova`) and `rockstar`. The discontinued MonoGame/Pulsar host is not
-offered by sync; `tools/build-renderers.ps1` can still publish it.
+(alias `nova`), `rockstar` and `headless` (the windowless dedicated host).
+The discontinued MonoGame/Pulsar host is not offered by sync;
+`tools/build-renderers.ps1` can still publish it.
 
 Validation happens before packing: unknown renderer ids, a missing Godot
 executable, or a NovaV2 RID with no matching export preset fail immediately
@@ -448,7 +460,9 @@ is filled in from the just-packed feed and verified present.
 
 If a renderer fails to build, sync stops there; pass `--force` to keep
 building the remaining renderers (sync still exits nonzero at the end if any
-requested renderer failed). The older scripts
+requested renderer failed). Packing, publishing and Godot exports stream their
+child output live, with `(n/N)` module progress and per-renderer phase lines.
+`--verbose` raises MSBuild verbosity from `minimal` to `normal`. The older scripts
 (`tools/build-renderers.ps1`, `tools/install-novav2-renderer.ps1`) remain for
 their extra options (framework-dependent publishes, kept symbols, custom
 preset names).
@@ -560,6 +574,7 @@ V12.Sdk/
 │   ├── DotnetLanguage.cs       ← cs/vb/fs/gs project + source descriptor
 │   ├── NetProjectScaffolder.cs ← new net
 │   ├── RendererProjectScaffolder.cs ← new renderer
+│   ├── ModuleProjectScaffolder.cs ← new module
 │   └── TemplateScaffolder.cs   ← template copy + placeholder replacement
 ├── templates/
 │   ├── mygame/                 ← Contract named template
@@ -567,6 +582,7 @@ V12.Sdk/
 │   ├── net-vb/                 ← .NET game pak (Visual Basic)
 │   ├── net-fs/                 ← .NET game pak (F#)
 │   ├── net-gs/                 ← .NET game pak (G#)
+│   ├── module/                 ← V12 module (IV12Module, screen-button example)
 │   └── renderer/
 │       ├── none/
 │       ├── monogame/

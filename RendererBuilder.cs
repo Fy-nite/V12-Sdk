@@ -38,9 +38,10 @@ static class RendererBuilder
 
     /// <summary>
     /// The renderers sync knows how to build: NovaV2 (the current Godot
-    /// renderer, from <c>tools/install-novav2-renderer.ps1</c>) and Rockstar
-    /// (from <c>tools/build-renderers.ps1</c>). The discontinued MonoGame/Pulsar
-    /// host stays buildable through that script only; sync does not offer it.
+    /// renderer, from <c>tools/install-novav2-renderer.ps1</c>), Rockstar
+    /// (from <c>tools/build-renderers.ps1</c>), and the windowless dedicated
+    /// host (<c>V12.Headless</c>). The discontinued MonoGame/Pulsar host stays
+    /// buildable through that script only; sync does not offer it.
     /// </summary>
     public static readonly RendererDef[] KnownRenderers =
     {
@@ -60,6 +61,14 @@ static class RendererBuilder
             KindName = "rockstar",
             BuildKind = RendererBuildKind.DotNetPublish,
             ProjectPath = "Rockstar/Rockstar.csproj",
+        },
+        new()
+        {
+            Id = "headless",
+            Name = "V12 Headless (dedicated server)",
+            KindName = "headless",
+            BuildKind = RendererBuildKind.DotNetPublish,
+            ProjectPath = "V12.Headless/V12.Headless.csproj",
         },
     };
 
@@ -473,7 +482,7 @@ static class RendererBuilder
         {
             try
             {
-                ConOut.WriteLine($"[sync] Building renderer {plan.Def.Id} [{plan.Rid}]...");
+                ConOut.WriteLine($"[sync] Building renderer {plan.Def.Id} [{plan.Rid}] ({plan.Def.KindName})...");
                 if (plan.Def.BuildKind == RendererBuildKind.GodotExport)
                     BuildGodotRenderer(plan, version, packagesDir, configuration, godotExe, msbuildProperties);
                 else
@@ -507,7 +516,9 @@ static class RendererBuilder
 
         try
         {
-            var verbosity = verbose ? "normal" : "quiet";
+            // Minimal keeps restore/build progress visible while the SDK streams
+            // the child output; quiet printed nothing until the publish ended.
+            var verbosity = verbose ? "normal" : "minimal";
             var extraProps = msbuildProperties.Count == 0
                 ? ""
                 : string.Join(" ", msbuildProperties.Select(FormatMsBuildProperty)) + " ";
@@ -525,9 +536,11 @@ static class RendererBuilder
                 extraProps +
                 $"-v {verbosity} --nologo";
 
+            ConOut.WriteLine($"[sync]   dotnet publish {Path.GetFileName(plan.ProjectPath)} ({plan.Rid}, {configuration})...");
             var exit = PwshUtil.RunProcess("dotnet", publishArgs, Path.GetDirectoryName(plan.ProjectPath)!);
             if (exit != 0)
                 throw new InvalidOperationException($"dotnet publish failed for {plan.ProjectPath} ({plan.Rid}, exit {exit})");
+            ConOut.WriteLine($"[sync]   publish exit {exit}, staging {stage}");
 
             var builtExe = Path.Combine(stage, plan.ExecutableName);
             if (!File.Exists(builtExe))
@@ -539,6 +552,7 @@ static class RendererBuilder
             if (Directory.Exists(plan.DestDir)) Directory.Delete(plan.DestDir, true);
             Directory.CreateDirectory(plan.DestDir);
             CopyDirectoryContents(stage, plan.DestDir);
+            ConOut.WriteLine($"[sync]   copied distribution to {plan.DestDir}");
         }
         finally
         {
@@ -572,6 +586,8 @@ static class RendererBuilder
             $"--headless --path \"{projectDir}\" --export-{exportKind} \"{preset.Name}\" \"{exportPath}\"";
 
         ConOut.WriteLine($"[sync] Godot export {plan.Def.Id} [{plan.Rid}] preset \"{preset.Name}\" ({configuration})...");
+        ConOut.WriteLine($"[sync]   Godot: {godotExe}");
+        ConOut.WriteLine($"[sync]   export path: {exportPath}");
         // Godot builds the C# project itself, so -p: properties cannot be
         // passed on its command line. MSBuild imports environment variables
         // as properties, and the root Directory.Build.props reads V12Tracy
@@ -585,6 +601,7 @@ static class RendererBuilder
             godotEnv[property[..eq]] = property[(eq + 1)..];
         }
         var exit = PwshUtil.RunProcess(godotExe, godotArgs, projectDir, godotEnv);
+        ConOut.WriteLine($"[sync]   Godot export exit {exit}");
 
         var produced = plan.ExecutableName.EndsWith(".app", StringComparison.OrdinalIgnoreCase)
             ? Directory.Exists(exportPath)
@@ -672,6 +689,7 @@ static class RendererBuilder
 
         var json = config.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(path, json, new UTF8Encoding(false));
+        ConOut.WriteLine($"[sync]   renderer.json -> {path}");
     }
 
     // ── package fill (port of tools/install-v12-packages.ps1) ──────────

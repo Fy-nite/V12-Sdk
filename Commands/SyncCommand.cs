@@ -35,11 +35,12 @@ static class SyncCommand
         ("V12.Vehicle/V12.Vehicle.csproj", "Finite.V12.Vehicle"),
 
         // Script bindings live inside the V12.Basic submodule but ship as their
-        // own package: Finite.V12.Pak declares V12.Bindings, and NovaV2, the
-        // samples and the architecture tests reference it directly. Packing it
-        // from this path keeps V12.Basic's standalone layout (and its
-        // V12.Bindings.Tests project) intact.
-        ("V12.Basic/libs/V12.Bindings/V12.Bindings.csproj", "V12.Bindings"),
+        // own package: Finite.V12.Pak declares Finite.V12.Bindings, and NovaV2,
+        // the samples and the architecture tests reference it directly. Packing
+        // it from this path keeps V12.Basic's standalone layout (and its
+        // V12.Bindings.Tests project) intact. The assembly and namespace stay
+        // V12.Bindings; only the package id gets the Finite prefix.
+        ("V12.Basic/libs/V12.Bindings/V12.Bindings.csproj", "Finite.V12.Bindings"),
 
         ("V12.Paper/V12.Paper.csproj", "Finite.V12.Paper"),
         ("V12.Runtime/V12.Runtime.csproj", "Finite.V12.Runtime"),
@@ -295,16 +296,26 @@ static class SyncCommand
             return 0;
         }
 
+        // Renderer builds run after packing. Print the queue now so a long
+        // pack phase does not look like the renderer work was dropped.
+        if (buildRenderers && rendererPlans is { Count: > 0 })
+        {
+            RendererBuilder.PrintPlans(rendererPlans, godotExe, rendererConfiguration);
+            ConOut.WriteLine("[sync] Renderer builds run after the pack phase.");
+        }
+
         ConOut.WriteLine($"[sync] Packing {modules.Count} module(s) v{version} -> {packagesDir}");
         ConOut.WriteLine($"       {string.Join(", ", modules.Select(m => m.PackageId))}");
         if (msbuildProps.Count > 0)
             ConOut.WriteLine($"[sync] MSBuild properties: {string.Join(", ", msbuildProps)}");
 
-        var verbosity = verbose ? "minimal" : "quiet";
+        var verbosity = verbose ? "normal" : "minimal";
         var packed = 0;
+        int moduleIndex = 0;
         foreach (var module in modules)
         {
-            ConOut.WriteLine($"[sync] Packing {module.PackageId} ({Path.GetFileName(module.ProjectPath)})...");
+            moduleIndex++;
+            ConOut.WriteLine($"[sync] ({moduleIndex}/{modules.Count}) Packing {module.PackageId} ({Path.GetFileName(module.ProjectPath)})...");
             var args2 = $"pack \"{module.ProjectPath}\" -c Release -o \"{packagesDir}\" -p:Version={version} -p:GeneratePackageOnBuild=false -p:DebugSymbols=true -p:DebugType=portable --nologo -v {verbosity}";
             if (msbuildProps.Count > 0)
                 args2 += " " + string.Join(" ", msbuildProps.Select(RendererBuilder.FormatMsBuildProperty));
@@ -519,7 +530,7 @@ Sync Purr packages from the V12-Monorepo into ~/.purr/packages, then write
 Clones/pulls the monorepo and runs dotnet pack for every V12 module: the
 Contract runtime chain (Contract.Runtime, Contract.Compiler, ObjectRT.*,
 ObjektRT.*), Finite.V12, Finite.V12.Physics, Finite.V12.Gravity,
-Finite.V12.Basic, V12.Bindings, Finite.V12.Pak, Finite.V12.Rendering,
+Finite.V12.Basic, Finite.V12.Bindings, Finite.V12.Pak, Finite.V12.Rendering,
 Finite.V12.Audio, Finite.V12.Audio.OwnAudio, Finite.V12.Paper,
 Finite.V12.Runtime, Finite.V12.Editor, Finite.V12.Skeletal, Finite.V12.Voxel, the
 Finite.V12.All metapackage, plus any new root-level Finite.V12.* module.
@@ -541,7 +552,7 @@ Renderer builds (optional, after packing):
 
   --build-renderer <id>  Build renderer(s) into ~/.purr/renderers/<id>/<rid>
                          and write renderer.json. Repeatable or
-                         comma-separated (novav2, rockstar; alias
+                         comma-separated (novav2, rockstar, headless; alias
                          nova=novav2). Given bare, or as 'all', builds every
                          known renderer. Also accepted: -r, --renderer.
   --rid <rid>            Renderer RID(s) to build, comma-separated or
