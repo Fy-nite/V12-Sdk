@@ -34,13 +34,12 @@ static class SyncCommand
         ("V12.Basic/V12.Basic.csproj", "Finite.V12.Basic"),
         ("V12.Vehicle/V12.Vehicle.csproj", "Finite.V12.Vehicle"),
 
-        // Script bindings live inside the V12.Basic submodule but ship as their
-        // own package: Finite.V12.Pak declares Finite.V12.Bindings, and NovaV2,
-        // the samples and the architecture tests reference it directly. Packing
-        // it from this path keeps V12.Basic's standalone layout (and its
-        // V12.Bindings.Tests project) intact. The assembly and namespace stay
-        // V12.Bindings; only the package id gets the Finite prefix.
-        ("V12.Basic/libs/V12.Bindings/V12.Bindings.csproj", "Finite.V12.Bindings"),
+        // Script bindings are a top-level project but ship as their own
+        // package: Finite.V12.Pak declares Finite.V12.Bindings, and NovaV2,
+        // the samples and the architecture tests reference it directly. The
+        // assembly and namespace stay V12.Bindings; only the package id gets
+        // the Finite prefix.
+        ("V12.Bindings/V12.Bindings.csproj", "Finite.V12.Bindings"),
 
         ("V12.Paper/V12.Paper.csproj", "Finite.V12.Paper"),
         ("V12.Runtime/V12.Runtime.csproj", "Finite.V12.Runtime"),

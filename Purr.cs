@@ -313,7 +313,13 @@ static class Purr
                     // V12BasicRoot is the directory containing V12.Basic.csproj
                     args.Add($"-p:V12BasicRoot=\"{root}\"");
                     args.Add($"-p:V12EngineProject=\"{Path.Combine(root, "libs", "V12", "V12.csproj")}\"");
-                    args.Add($"-p:V12BindingsProject=\"{Path.Combine(root, "libs", "V12.Bindings", "V12.Bindings.csproj")}\"");
+                    // Top-level layout first (sibling of V12.Basic), then the
+                    // legacy vendored-under-V12.Basic layout of older checkouts.
+                    var bindingsProject =
+                        Path.Combine(root, "..", "V12.Bindings", "V12.Bindings.csproj");
+                    if (!File.Exists(bindingsProject))
+                        bindingsProject = Path.Combine(root, "libs", "V12.Bindings", "V12.Bindings.csproj");
+                    args.Add($"-p:V12BindingsProject=\"{bindingsProject}\"");
                     break;
                 }
             }

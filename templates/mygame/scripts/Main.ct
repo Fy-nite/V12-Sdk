@@ -1,4 +1,11 @@
 // {{ProjectName}} — Contract entry script
+//
+// Style-B script (CLR facades): needs BOTH packages installed in this project
+// before `ccl build` succeeds:
+//   ccl install V12.Bindings.coi   (V12.* binding modules)
+//   ccl install V12.Facades.coi    (import V12.Core / V12.Basic below)
+// Generate them from the V12 monorepo with:
+//   tools/pack-v12-contract-bindings.ps1 -Facades -Install -Project <this dir>
 import __builtin.std;
 import V12.Core;
 import V12.Basic;
@@ -12,7 +19,7 @@ Contract {{ProjectName}} {
         cube.AddComponent(new BoxMesh());
         GameRoot.SelectedWorld.AddElement(cube);
 
-        Log.Info("[{{ProjectName}}] demo cube spawned");
+        IO.Println("[{{ProjectName}}] demo cube spawned");
     }
 
     static fn OnUpdate(dt: float) {

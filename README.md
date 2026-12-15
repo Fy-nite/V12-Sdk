@@ -138,10 +138,11 @@ metapackage:
 ```
 
 `Finite.V12.All` depends on `Finite.V12`, `.Basic`, `.Physics`, `.Gravity`,
-`.Rendering`, `.Audio`, `.Audio.OwnAudio`, `.Paper`, `.Editor`, `.Pak`,
-`.Skeletal` and `.Voxel`, and ships no assembly of its own. `Finite.V12.Bindings`
-is not in it: that package carries Roslyn and is pulled in by `Finite.V12.Pak`
-when a host needs Contract script bindings.
+`.Atmosphere`, `.Vehicle`, `.Rendering`, `.Audio`, `.Audio.OwnAudio`, `.Voice`,
+`.Paper`, `.Runtime`, `.Editor`, `.Pak`, `.Skeletal`, `.Voxel`, `.Voxel.Physics`
+and `.Bindings`, and ships no assembly of its own. (`Finite.V12.Pak` also
+depends on `Finite.V12.Bindings`; referencing `All` pulls the bindings —
+Roslyn included — in either way.)
 
 `new renderer` uses `Finite.V12.Rendering` plus the backend SDK
 (`MonoGame.Framework.DesktopGL` or `Godot.NET.Sdk`). Renderer libraries must not
