@@ -88,14 +88,22 @@ static class BuildCommand
         var ctProjPath = FindCtproj(path);
         string gameDir;
         string projectName;
+        CtProject? proj = null;
 
         if (ctProjPath != null)
         {
             ConOut.WriteLine($"[V12.Sdk] Found project: {ctProjPath}");
 
-            var proj = CtProject.Read(File.ReadAllText(ctProjPath));
+            proj = CtProject.Read(File.ReadAllText(ctProjPath));
             gameDir = Path.GetDirectoryName(ctProjPath)!;
             projectName = string.IsNullOrWhiteSpace(proj.Name) ? Path.GetFileName(path) : proj.Name;
+
+            // Host assemblies referenced by LinkAssemblies (e.g. NovaV2's
+            // bin/data_NovaV2.Host_<rid>/Paper.dll) live in the renderer
+            // distribution. Stage them into the project's output tree BEFORE
+            // compiling so a clean checkout (or deleted bin/) compiles without
+            // the compiler reaching into ~/.purr/renderers on its own.
+            StageContractLinkAssemblies(proj, gameDir, rendererId, runtimes[0]);
 
             ConOut.WriteLine("[V12.Sdk] Compiling contracts...");
             var exitCode = PwshUtil.RunProcess(compilerExe, "build", gameDir);
@@ -133,6 +141,29 @@ static class BuildCommand
         if (!LinkStep.Run(gameDir, AppContext.BaseDirectory, resolvedManifest, linksMode, strictLinks))
             return 1;
 
+        // Built paks ship compiled code only (Contract projects): stage a
+        // clean copy carrying the ccl bundle + precompiled C# components
+        // instead of the .ct/.cs sources. An explicit manifest stays in
+        // charge, so staging is skipped when one was supplied.
+        string packDir = gameDir;
+        string? stagingDir = null;
+        if (proj != null && resolvedManifest != null)
+        {
+            ConOut.WriteLine("[V12.Sdk] Explicit manifest given — packing as authored (compiled-bundle staging skipped).");
+        }
+        else if (proj != null)
+        {
+            stagingDir = CompiledPackStaging.TryCreateStaging(gameDir, proj, projectName, out var stagingError);
+            if (stagingError != null)
+            {
+                ConOut.WriteError($"Error: {stagingError}");
+                return 1;
+            }
+            if (stagingDir != null) packDir = stagingDir;
+        }
+
+        try
+        {
         // Pack one v12pak per requested runtime. Single-RID builds keep the
         // historic output path; multi-RID builds append -<rid> to the name.
         foreach (var runtime in runtimes)
@@ -153,8 +184,8 @@ static class BuildCommand
             try
             {
                 build = resolvedManifest != null
-                    ? V12.Sdk.V12PakPackager.PackGame(gameDir, outPath, resolvedManifest, splitBytes)
-                    : V12.Sdk.V12PakPackager.PackGame(gameDir, outPath, splitBytes);
+                    ? V12.Sdk.V12PakPackager.PackGame(packDir, outPath, resolvedManifest, splitBytes)
+                    : V12.Sdk.V12PakPackager.PackGame(packDir, outPath, splitBytes);
             }
             catch (Exception ex)
             {
@@ -171,6 +202,12 @@ static class BuildCommand
             if (!build.IsSplit)
                 RendererDeployment.CopyToOutput(outPath, rendererId, runtime);
         }
+        }
+        finally
+        {
+            if (stagingDir != null)
+                CompiledPackStaging.Cleanup(stagingDir);
+        }
 
         return 0;
     }
@@ -178,6 +215,95 @@ static class BuildCommand
     // Return the value for a flag (--flag value or --flag=value) or null.
     static string? GetOpt(string[] args, params string[] names)
         => ArgParser.GetOption(args, names);
+
+    /// <summary>
+    /// Stages missing project-relative LinkAssemblies paths (typically host
+    /// assemblies under <c>bin/data_*</c>) from an installed renderer
+    /// distribution into the project before compiling. Prefers the explicitly
+    /// requested renderer, then installed renderers matching the host RID.
+    /// </summary>
+    static void StageContractLinkAssemblies(CtProject proj, string gameDir, string? rendererId, string runtime)
+    {
+        if (proj.LinkAssemblies.Count == 0) return;
+
+        bool IsPathLike(string spec)
+            => spec.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+               || spec.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+               || spec.Contains('/') || spec.Contains('\\');
+
+        var missing = new List<string>();
+        foreach (var raw in proj.LinkAssemblies)
+        {
+            string spec = raw.Trim().Trim('"');
+            if (spec.Length == 0 || !IsPathLike(spec) || Path.IsPathRooted(spec)) continue;
+            string candidate = Path.Combine(gameDir, spec.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(candidate)) missing.Add(spec);
+        }
+        if (missing.Count == 0) return;
+
+        var rendererDirs = new List<string>();
+        void AddRendererDir(RendererConfig? cfg)
+        {
+            if (cfg == null || string.IsNullOrWhiteSpace(cfg.Directory)) return;
+            if (!Directory.Exists(cfg.Directory)) return;
+            if (!rendererDirs.Contains(cfg.Directory, StringComparer.OrdinalIgnoreCase))
+                rendererDirs.Add(cfg.Directory);
+        }
+
+        if (!string.IsNullOrWhiteSpace(rendererId) && !rendererId.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            AddRendererDir(Purr.FindRenderer(rendererId, runtime));
+            AddRendererDir(Purr.FindRendererAny(rendererId));
+        }
+        // Fallback for --no-renderer / unqualified builds: any installed
+        // renderer that actually contains the referenced host payload. Host
+        // RID builds first.
+        foreach (var cfg in Purr.LoadRenderers()
+                     .OrderByDescending(c => string.Equals(c.RuntimeIdentifier, Purr.HostRuntimeIdentifier, StringComparison.OrdinalIgnoreCase)))
+            AddRendererDir(cfg);
+
+        var stagedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var spec in missing)
+        {
+            string rel = spec.Replace('\\', '/');
+            if (rel.StartsWith("bin/", StringComparison.OrdinalIgnoreCase))
+                rel = rel[4..];
+            string relNative = rel.Replace('/', Path.DirectorySeparatorChar);
+
+            bool staged = false;
+            foreach (var rendererDir in rendererDirs)
+            {
+                string sourceFile = Path.Combine(rendererDir, relNative);
+                if (!File.Exists(sourceFile)) continue;
+                string sourceDir = Path.GetDirectoryName(sourceFile)!;
+                string destDir = Path.GetDirectoryName(Path.Combine(gameDir, spec.Replace('/', Path.DirectorySeparatorChar)))!;
+                if (stagedDirs.Add(destDir))
+                {
+                    StageDirectory(sourceDir, destDir);
+                    ConOut.WriteLine($"[V12.Sdk] Staged host references: {Path.GetRelativePath(gameDir, destDir)}");
+                }
+                staged = true;
+                break;
+            }
+            if (!staged)
+                ConOut.WriteError($"[V12.Sdk] Warning: linked assembly '{spec}' is missing and no installed renderer provides '{rel}'.");
+        }
+    }
+
+    static void StageDirectory(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var source in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(sourceDir, source);
+            string target = Path.Combine(destDir, rel);
+            string? targetDir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(targetDir)) Directory.CreateDirectory(targetDir);
+            if (File.Exists(target) && new FileInfo(target).Length == new FileInfo(source).Length)
+                continue;
+            File.Copy(source, target, overwrite: true);
+        }
+    }
 
     static List<string> DiscoverWorlds(string gameDir)
     {
@@ -256,14 +382,38 @@ sealed class CtProject
 {
     public required string Name { get; init; }
 
+    /// <summary>Entry source file (ctproj <c>Main</c>), e.g. <c>scripts/main.ct</c>.</summary>
+    public string? Main { get; init; }
+
+    /// <summary>Compiler output directory relative to the project (<c>Output</c>, default <c>bin</c>).</summary>
+    public string? Output { get; init; }
+
+    /// <summary>Project kind (<c>Type</c>: <c>exe</c>/<c>lib</c>). Empty when absent.</summary>
+    public string? Type { get; init; }
+
+    /// <summary>Host/CLR assemblies to assembly-link at compile time.</summary>
+    public List<string> LinkAssemblies { get; init; } = new();
+
     public static CtProject Read(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        return new CtProject
+        var project = new CtProject
         {
             Name = TryGetString(root, "Name") ?? "app",
+            Main = TryGetString(root, "Main"),
+            Output = TryGetString(root, "Output"),
+            Type = TryGetString(root, "Type"),
         };
+        if (root.TryGetProperty("LinkAssemblies", out var links) && links.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in links.EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.String && el.GetString() is string s && !string.IsNullOrWhiteSpace(s))
+                    project.LinkAssemblies.Add(s);
+            }
+        }
+        return project;
     }
 
     static string? TryGetString(JsonElement el, string prop)

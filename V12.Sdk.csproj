@@ -18,6 +18,10 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);templates/**;Templates/**</DefaultItemExcludes>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <DefineConstants Condition="Exists('$(V12BindingsProject)')">$(DefineConstants);V12_HAS_BINDINGS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- Templates shipped inside the tool package -->
     <Content Include="templates/**">
@@ -55,6 +59,11 @@
          sibling engine sources; in that case pass an assemblies directory explicitly. -->
     <ProjectReference Include="$(V12EngineProject)" Condition="Exists('$(V12EngineProject)')" />
     <ProjectReference Include="$(V12BasicProject)" Condition="Exists('$(V12BasicProject)')" />
+    <!-- Build-time C# component compilation for Contract projects (see
+         Commands/CompiledPackStaging.cs). Same standalone-checkout condition
+         as the engine references above: without the sibling sources the
+         staging step reports and skips instead of failing the build. -->
+    <ProjectReference Include="$(V12BindingsProject)" Condition="Exists('$(V12BindingsProject)')" />
   </ItemGroup>
 
   <ItemGroup>

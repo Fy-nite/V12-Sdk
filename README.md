@@ -175,6 +175,12 @@ vcsdk build [path] [options]
 
 Builds a Contract game project: finds `contract.ctproj`, runs `ccl build`, then packs everything into a `.v12pak`.
 
+Built paks ship compiled code only: the single `ccl` bundle is staged as
+`scripts/main.orbt` (loaded as an `ObjektRTGamepak`, no host-side recompile)
+and any `scripts/**/*.cs` components are precompiled into
+`paks/V12CSharp_<project>.dll`. Sources and `.purr` packages are not packed.
+Passing `--manifest` packs exactly as authored instead.
+
 When the directory contains a .NET project file (`.csproj`, `.vbproj`,
 `.fsproj` or `.gsproj`) and no `contract.ctproj`, `vcsdk build` delegates to
 `vcsdk pack` so .NET projects are published instead of shipping source files.
