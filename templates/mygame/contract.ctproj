@@ -3,5 +3,9 @@
   "Type": "exe",
   "Main": "scripts/Main.ct",
   "Output": "bin",
-  "Description": "A V12 Contract game"
+  "Description": "A V12 Contract game",
+  "LinkAssemblies": [ "V12", "V12.Basic" ],
+  "NuGetDependencies": [
+    { "Name": "Finite.V12.All", "Version": "*" }
+  ]
 }

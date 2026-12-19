@@ -99,13 +99,18 @@ static class NewCommand
         Directory.CreateDirectory(Path.Combine(outputDir, "scripts"));
         var worldDir = Path.Combine(outputDir, "worlds", "DefaultWorld");
         Directory.CreateDirectory(worldDir);
+        var v12Version = Purr.ReadV12Version() ?? "1.0.0";
 
         var ctProj = $$"""
         {
           "Name": "{{name}}",
           "Type": "{{type}}",
           "Main": "scripts/Main.ct",
-          "Output": "bin"
+          "Output": "bin",
+          "LinkAssemblies": [ "V12", "V12.Basic" ],
+          "NuGetDependencies": [
+            { "Name": "Finite.V12.All", "Version": "{{v12Version}}" }
+          ]
         }
         """;
         File.WriteAllText(Path.Combine(outputDir, "contract.ctproj"), ctProj);
@@ -124,7 +129,7 @@ static class NewCommand
                 cube.AddComponent(new BoxMesh());
                 GameRoot.SelectedWorld.AddElement(cube);
 
-                Log.Info("[{{identifier}}] demo cube spawned");
+                V12.Log.Info("[{{identifier}}] demo cube spawned");
             }
 
             static fn OnUpdate(dt: float) {
